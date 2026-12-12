@@ -12,6 +12,18 @@ from security_ai_scanner.exceptions import PublicationError
 from security_ai_scanner.publication import LOCK_NAME, OutputPublication
 
 
+def test_release_preserves_replacement_lock(tmp_path):
+    lock = tmp_path / LOCK_NAME
+    with OutputPublication(tmp_path, "original") as publication:
+        replacement = tmp_path / "new-owner"
+        replacement.write_text("another process")
+        replacement.replace(lock)
+        with pytest.raises(PublicationError, match="lock was replaced"):
+            publication.write_text("summary.json", "{}")
+    assert not (tmp_path / "summary.json").exists()
+    assert lock.read_text() == "another process"
+
+
 def test_session_invalidates_stale_summary_and_releases_lock(tmp_path):
     output_dir = tmp_path / "out"
     output_dir.mkdir()

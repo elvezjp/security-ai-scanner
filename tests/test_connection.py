@@ -1,10 +1,13 @@
 """Shared machine-profile and credential contract (also run by cair)."""
+from io import BytesIO
 from pathlib import Path
 import os
 
 import pytest
 
-from security_ai_scanner.connection import load_connection_settings, read_auth_token
+from security_ai_scanner.connection import load_connection_settings, read_auth_token, resolve_model
+from security_ai_scanner.engine import openai
+from security_ai_scanner.exceptions import EngineError
 
 
 @pytest.fixture
@@ -120,6 +123,39 @@ def test_group_or_other_readable_token_is_rejected(setup):
             read_auth_token(None, token, target=target)
 
 
+def test_credential_symlink_rejected_before_and_after_resolving_settings(setup):
+    target, _, token = setup
+    link = token.with_name("alias")
+    try:
+        link.symlink_to(token)
+    except OSError:
+        pytest.skip("symlinks unavailable")
+    with pytest.raises(ValueError, match="symlink"):
+        read_auth_token(None, link, target=target)
+    with pytest.raises(ValueError, match="symlink"):
+        load_connection_settings(prefix="CAIR", environ={}, auth_token_file=link)
+    settings = load_connection_settings(prefix="CAIR", environ={}, auth_token_file=token)
+    token.rename(token.with_name("moved"))
+    token.symlink_to(token.with_name("moved"))
+    with pytest.raises(ValueError, match="symlink"):
+        settings.as_kwargs(target)
+
+
+def test_repository_profile_link_rejected_even_if_target_is_selected_later(setup):
+    target, config, _ = setup
+    link = target / "profile"
+    try:
+        link.symlink_to(config)
+    except OSError:
+        pytest.skip("symlinks unavailable")
+    args = dict(prefix="SAIS", environ={}, profile="local", config_path=link)
+    with pytest.raises(ValueError, match="outside the target"):
+        load_connection_settings(target=target, **args)
+    settings = load_connection_settings(**args)
+    with pytest.raises(ValueError, match="outside the target"):
+        settings.as_kwargs(target)
+
+
 def test_credentials_in_target_are_rejected(setup):
     target, _, _ = setup
     inside = target / "token"
@@ -140,11 +176,35 @@ def test_token_is_reloaded_and_missing_path_is_not_echoed(setup):
     assert str(token) not in str(error.value)
 
 
-@pytest.mark.parametrize("url", ["file:///tmp/a", "http://user:secret@host/v1", "http://host?token=secret", "http://host/#secret"])
+@pytest.mark.parametrize("url", [
+    "file:///tmp/a", "http://user:secret@host/v1", "http://host?token=secret",
+    "http://host/#secret", "http://host:bad", "http://host:65536", "http://host:0",
+    "http://host/path?", "http://host/#", "http://host/\npath", "http://bad host",
+])
 def test_endpoint_credentials_and_query_are_not_accepted(url):
     with pytest.raises(ValueError) as error:
         load_connection_settings(prefix="CAIR", environ={}, base_url=url)
     assert "secret" not in str(error.value)
+
+
+@pytest.mark.parametrize("raw", [
+    b'{"data":[],"data":[{"id":"model"}]}',
+    b'{"choices":[{"finish_reason":"length","finish_reason":"stop"}]}',
+    b'{"usage":NaN}', b'[]', b"\xff",
+    pytest.param(b"[" * 2000 + b"]" * 2000, id="nested-array"),
+])
+def test_invalid_endpoint_json_is_rejected(monkeypatch, raw):
+    monkeypatch.setattr(openai, "open_endpoint", lambda *a, **kw: BytesIO(raw))
+    with pytest.raises(EngineError, match="invalid JSON"):
+        openai._request_json("http://example.invalid/v1/models", None, {})
+
+
+def test_discovery_with_error_is_rejected():
+    def transport(*args):
+        return {"data": [{"id": "model"}], "error": {"message": "failed"}}
+
+    with pytest.raises(ValueError, match="valid nonempty"):
+        resolve_model("auto", "http://example.invalid/v1", {}, transport)
 
 
 def test_parent_repository_boundary_is_checked_before_loading(setup):

@@ -1,6 +1,9 @@
 """Tests for the deterministic prepass."""
 
 import json
+import os
+
+import pytest
 
 from security_ai_scanner import prepass as prepass_module
 from security_ai_scanner.prepass import run_prepass
@@ -21,6 +24,32 @@ def test_clean_repo_has_no_findings_or_candidates(tmp_path):
     assert result.candidates == []
     assert result.blind_spots == []
     assert result.files_scanned == 1
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="requires POSIX named pipes")
+def test_nonregular_files_are_skipped_without_waiting_for_a_writer(tmp_path, monkeypatch):
+    from pathlib import Path
+    from security_ai_scanner.engine.openai import ReadOnlyTools
+
+    os.mkfifo(tmp_path / "pipe")
+
+    def fail_read(*args, **kwargs):
+        pytest.fail("A named pipe is not a regular file")
+
+    monkeypatch.setattr(Path, "open", fail_read)
+    result = run_prepass(tmp_path)
+    assert result.files_scanned == 0
+    assert [spot.path for spot in result.blind_spots] == ["pipe"]
+    tools = ReadOnlyTools(tmp_path)
+    assert tools.call("grep", {"pattern": "test"}) == "no matches"
+    assert tools.successful_inspections == 0
+
+
+def test_deeply_nested_package_metadata_does_not_abort_prepass(tmp_path):
+    (tmp_path / "package.json").write_text("[" * 10000 + "]" * 10000)
+    result = run_prepass(tmp_path)
+    assert result.files_scanned == 1
+    assert result.candidates == []
 
 
 def test_bidi_controls_are_one_finding_per_file(tmp_path):

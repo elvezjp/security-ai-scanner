@@ -30,12 +30,29 @@ def enclosing_repository(path: Path) -> Path | None:
     return next((p for p in (root, *root.parents) if (p / ".git").exists()), None)
 
 
-def outside_target(path: Path, target: Path | None) -> Path:
+def _absolute_path(path: Path, base: Path | None = None) -> Path:
     try:
-        resolved = path.expanduser().resolve()
+        expanded = path.expanduser()
+        return (base / expanded if base is not None else expanded).absolute()
+    except (OSError, RuntimeError):
+        raise ValueError("Cannot resolve connection file") from None
+
+
+def outside_target(path: Path, target: Path | None, *, credential: bool = False) -> Path:
+    try:
+        path = _absolute_path(path)
+        entry = path.parent.resolve() / path.name
+        resolved = path.resolve()
         boundary = (enclosing_repository(target) or target.resolve()) if target is not None else None
-        if boundary is not None and resolved.is_relative_to(boundary):
+        if boundary is not None and any(
+            p.is_relative_to(boundary) for p in (Path(os.path.abspath(path)), entry, resolved)
+        ):
             raise ValueError("Connection files must be outside the target repository")
+        if credential:
+            # Keep the final component intact for O_NOFOLLOW at open time.
+            if entry.is_symlink():
+                raise ValueError("Credential file must not be a symlink")
+            return entry
         return resolved
     except (OSError, RuntimeError):
         raise ValueError("Cannot resolve connection file") from None
@@ -49,12 +66,16 @@ class ConnectionSettings:
     auth_token: str | None = field(default=None, repr=False)
     auth_token_file: Path | None = field(default=None, repr=False)
     source_file: Path | None = field(default=None, repr=False)
+    _aliases: tuple[Path, ...] = field(default=(), repr=False)
 
     def as_kwargs(self, target: Path | None = None) -> dict:
+        # A long-lived client can select a profile before the target is known.
+        for path in self._aliases:
+            outside_target(path, target)
         if self.source_file is not None:
             outside_target(self.source_file, target)
         if self.auth_token_file is not None:
-            outside_target(self.auth_token_file, target)
+            outside_target(self.auth_token_file, target, credential=True)
         return {name: getattr(self, name) for name in
                 ("engine", "base_url", "model", "auth_token", "auth_token_file")}
 
@@ -70,9 +91,11 @@ def validate_connection(engine, base_url, model, auth_token, auth_token_file):
     if base_url is not None:
         try:
             parsed = urlsplit(base_url)
+            port = parsed.port  # Validate malformed and out-of-range ports.
             valid = (parsed.scheme in {"http", "https"} and parsed.hostname
                      and parsed.username is None and parsed.password is None
-                     and not parsed.query and not parsed.fragment)
+                     and port != 0 and "?" not in base_url and "#" not in base_url
+                     and not any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in base_url))
         except ValueError:
             valid = False
         if not valid:
@@ -95,11 +118,15 @@ def load_connection_settings(*, prefix: str, target: Path | None = None,
     env = os.environ if environ is None else environ
     selected = profile if profile is not None else env.get(prefix + "_PROFILE")
     source = None
+    aliases = []
     values = {}
     if selected:
         configured = config_path or env.get(prefix + "_CONFIG")
         default = Path(env.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "elvez-quality-gate/config.toml"
-        source = outside_target(Path(configured) if configured else default, target)
+        path = _absolute_path(Path(configured) if configured else default)
+        source = outside_target(path, target)
+        if path != source:
+            aliases.append(path)
         try:
             with source.open("rb") as stream:
                 document = tomllib.load(stream)
@@ -130,9 +157,12 @@ def load_connection_settings(*, prefix: str, target: Path | None = None,
         raise ValueError("Unknown connection engine")
     validate_connection(**resolved, auth_token=token, auth_token_file=token_file)
     if token_file is not None:
-        path = Path(token_file).expanduser()
-        token_file = outside_target(path if path.is_absolute() else relative_to / path, target)
-    result = ConnectionSettings(**resolved, auth_token=token, auth_token_file=token_file, source_file=source)
+        path = _absolute_path(Path(token_file), relative_to)
+        token_file = outside_target(path, target, credential=True)
+        if path != token_file:
+            aliases.append(path)
+    result = ConnectionSettings(**resolved, auth_token=token, auth_token_file=token_file,
+                                source_file=source, _aliases=tuple(aliases))
     result.as_kwargs(target)
     return result
 
@@ -144,7 +174,7 @@ def read_auth_token(auth_token: str | None, auth_token_file: Path | None,
         return auth_token
     if auth_token is not None:
         raise ValueError("Choose auth_token or auth_token_file, not both")
-    path = outside_target(Path(auth_token_file), target)
+    path = outside_target(Path(auth_token_file), target, credential=True)
     try:
         flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
         descriptor = os.open(path, flags)
@@ -200,7 +230,7 @@ def resolve_model(requested: str, base_url: str, headers: dict, transport):
         return requested, {}
     document = transport(base_url.rstrip("/") + "/models", None, headers)
     entries = document.get("data") if isinstance(document, dict) else None
-    if (not isinstance(entries, list) or not entries
+    if (not isinstance(entries, list) or not entries or document.get("error") is not None
             or any(not isinstance(item, dict) or not isinstance(item.get("id"), str)
                    or not item["id"].strip() for item in entries)):
         raise ValueError("model=auto requires a valid nonempty /models list")

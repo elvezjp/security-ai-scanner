@@ -12,6 +12,8 @@ def completion_message(data: dict[str, Any], *, allow_tools: bool) -> dict[str, 
     valid final answer, even when the content happens to contain valid JSON.
     Error messages deliberately exclude provider-controlled text.
     """
+    if data.get("error") is not None:
+        raise EngineError("Endpoint reported a completion error")
     choices = data.get("choices")
     if not isinstance(choices, list) or len(choices) != 1:
         raise EngineError("Endpoint must return exactly one completion choice")
@@ -21,6 +23,8 @@ def completion_message(data: dict[str, Any], *, allow_tools: bool) -> dict[str, 
     message = choice["message"]
     if message.get("refusal"):
         raise EngineError("Endpoint refused the request")
+    if message.get("content") is not None and not isinstance(message["content"], str):
+        raise EngineError("Endpoint returned non-text answer content")
     reason = choice.get("finish_reason")
     if reason == "length":
         raise EngineError("Endpoint truncated generation (finish_reason=length)")

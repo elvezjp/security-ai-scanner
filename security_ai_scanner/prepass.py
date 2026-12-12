@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterable
@@ -240,7 +241,7 @@ def _iter_files(
         dirnames[:] = kept
         for name in sorted(filenames):
             path = current / name
-            if path.is_symlink():
+            if path.is_symlink() or path in excluded_paths:
                 continue  # a target inside the root is walked on its own
             yield path, path.relative_to(root).as_posix()
 
@@ -297,7 +298,7 @@ def _install_hooks(rel: str, text: str) -> list[Candidate]:
         return []
     try:
         scripts = json.loads(text).get("scripts") or {}
-    except (ValueError, AttributeError):
+    except (ValueError, AttributeError, RecursionError):
         return []
     if not isinstance(scripts, dict):
         return []
@@ -325,8 +326,11 @@ def run_prepass(
     result = PrepassResult()
     for path, rel in _iter_files(root, excluded, result.blind_spots):
         try:
-            size = path.stat().st_size
-            if size > MAX_FILE_BYTES:
+            info = path.stat()
+            if not stat.S_ISREG(info.st_mode):
+                result.blind_spots.append(BlindSpot(rel, "unreadable"))
+                continue
+            if info.st_size > MAX_FILE_BYTES:
                 result.blind_spots.append(BlindSpot(rel, "file_too_large"))
                 continue
             data = path.read_bytes()

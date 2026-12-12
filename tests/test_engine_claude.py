@@ -15,6 +15,7 @@ import pytest
 
 from security_ai_scanner.engine.base import ScanRequest
 from security_ai_scanner.engine.claude import ClaudeAgentEngine
+from security_ai_scanner.exceptions import EngineError
 
 
 @dataclass
@@ -183,6 +184,24 @@ class TestResultText:
         assert result.is_error is False
         assert result.stopped_reason == "max_budget_usd"
 
+    def test_unknown_error_with_payload_is_still_an_execution_error(self, monkeypatch):
+        _install_fake_sdk(monkeypatch, [
+            *_inspection_messages(),
+            _ResultMessage(
+                is_error=True, terminal_reason="provider_error",
+                structured_output={"findings": [], "summary": "unreliable"},
+            ),
+        ])
+        result = _run(_request())
+        assert result.is_error and result.stopped_reason is None
+
+    @pytest.mark.parametrize("count", [0, 2])
+    def test_require_one_final_result(self, monkeypatch, count):
+        results = [_ResultMessage(structured_output={"findings": []})] * count
+        _install_fake_sdk(monkeypatch, [*_inspection_messages(), *results])
+        with pytest.raises(EngineError):
+            _run(_request())
+
 
 @pytest.mark.parametrize("case", ["none", "failed", "unknown", "unmatched", "empty", "glob", "outside", "duplicate"])
 def test_inspection_requires_a_matching_successful_content_read(monkeypatch, case):
@@ -287,3 +306,38 @@ def test_read_range_must_include_a_real_line(monkeypatch, tmp_path, offset, limi
     result = _run(_request(cwd=tmp_path, structured_output=True))
     assert result.successful_inspections == expected
     assert result.is_error == (expected == 0)
+
+
+@pytest.mark.parametrize("matches, expected", [
+    ("out/.sais.lock:1: run data", 0),
+    ("unknown.py:1: run data", 0),
+    ("out/.sais.lock:1: run data\nsource.py:2: run data", 1),
+    ("source.py:run data", 1),
+])
+def test_directory_grep_cannot_count_only_output(monkeypatch, tmp_path, matches, expected):
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / ".sais.lock").write_text("run data")
+    (tmp_path / "source.py").write_text("# source\n# run data")
+    _install_fake_sdk(monkeypatch, [
+        _AssistantMessage([_ToolUseBlock("g", "Grep", {"pattern": "run", "output_mode": "content"})]),
+        _UserMessage([_ToolResultBlock("g", matches)]),
+        _ResultMessage(structured_output={"findings": []}),
+    ])
+    result = _run(_request(cwd=tmp_path, excluded_paths=(out.resolve(),)))
+    assert result.successful_inspections == expected
+    assert result.is_error == (expected == 0)
+
+
+def test_output_read_cannot_establish_source_inspection(monkeypatch, tmp_path):
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / ".sais.lock").write_text("run data")
+    _install_fake_sdk(monkeypatch, [
+        _AssistantMessage([_ToolUseBlock("r", "Read", {"file_path": "out/.sais.lock"})]),
+        _UserMessage([_ToolResultBlock("r", "1: run data")]),
+        _ResultMessage(structured_output={"findings": []}),
+    ])
+    result = _run(_request(cwd=tmp_path, excluded_paths=(out.resolve(),)))
+    assert result.is_error
+    assert result.successful_inspections == 0

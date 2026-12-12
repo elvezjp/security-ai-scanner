@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import math
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -31,7 +32,7 @@ from .findings import (
 from .native import NativeRun, create_native_run
 from .prepass import PrepassResult, run_prepass
 from .prompts import load_scan_system_prompt
-from .publication import OutputPublication
+from .publication import LOCK_NAME, OutputPublication
 from .report import ReportMeta, render_markdown
 from .sarif import to_sarif
 
@@ -144,6 +145,27 @@ def merge_prepass_findings(output: ScanOutput, prepass: PrepassResult) -> ScanOu
     )
 
 
+def _validate_run_metadata(result: EngineResult) -> None:
+    """Reject malformed adapter data before publishing a completed run."""
+    for name in ("duration_ms", "total_tokens"):
+        value = getattr(result, name)
+        if value is not None and (type(value) is not int or value < 0):
+            raise EngineError(f"Engine returned invalid {name}")
+    cost = result.total_cost_usd
+    if cost is not None and (
+        type(cost) not in (int, float)
+        or cost < 0
+        or (isinstance(cost, float) and not math.isfinite(cost))
+    ):
+        raise EngineError("Engine returned invalid cost")
+    reason = result.stopped_reason
+    if reason is not None and (not isinstance(reason, str) or not reason.strip()):
+        raise EngineError("Engine returned an invalid stop reason")
+    inspections = result.successful_inspections
+    if inspections is not None and (type(inspections) is not int or inspections < 1):
+        raise EngineError("Engine reported no successful content inspection")
+
+
 def _parse_engine_result(engine_result: EngineResult) -> ScanOutput:
     if engine_result.structured_output is not None:
         return parse_scan_output(engine_result.structured_output)
@@ -157,6 +179,7 @@ def write_outputs(
     publication: OutputPublication,
     *,
     timestamp: datetime | None = None,
+    stopped_reason: str | None = None,
 ) -> list[Path]:
     """Write the requested output formats. Returns written file paths."""
     written: list[Path] = []
@@ -188,7 +211,8 @@ def write_outputs(
 
     if "markdown" in config.formats:
         meta = ReportMeta(
-            target=str(config.target), engine=config.engine, timestamp=timestamp
+            target=str(config.target), engine=config.engine, timestamp=timestamp,
+            stopped_reason=stopped_reason,
         )
         path = publication.write_text(
             "report.md",
@@ -324,17 +348,30 @@ async def run_scan_async(config: ScanConfig) -> ScanResult:
     with OutputPublication(config.output_dir, run.run_id) as publication:
         try:
             engine = get_engine(config.engine)
+            root = config.target.resolve()
+            out = config.output_dir.resolve()
+            excluded_paths: tuple[Path, ...] = ()
+            if out == root:
+                # An in-place run must still be able to inspect the source tree.
+                excluded_paths = tuple(
+                    out / name for name in (
+                        LOCK_NAME, "summary.json", "findings.json", "findings.sarif", "report.md"
+                    )
+                )
+            elif out.is_relative_to(root):
+                excluded_paths = (out,)
             prepass = run_prepass(
-                config.target,
+                root,
                 language=config.language,
-                excluded=[config.output_dir],
+                excluded=excluded_paths,
             )
 
             token = read_auth_token(config.auth_token, config.auth_token_file, target=config.target)
             request = ScanRequest(
                 prompt=build_user_prompt(config, prepass),
                 system_prompt=load_scan_system_prompt(config.language),
-                cwd=config.target.resolve(),
+                cwd=root,
+                excluded_paths=excluded_paths,
                 output_schema=FINDINGS_SCHEMA,
                 model=config.model,
                 max_turns=config.max_turns,
@@ -353,6 +390,7 @@ async def run_scan_async(config: ScanConfig) -> ScanResult:
                     f"{engine_result.error_message or 'unknown'}"
                 )
 
+            _validate_run_metadata(engine_result)
             try:
                 output = _parse_engine_result(engine_result)
             except FindingsParseError as exc:
@@ -364,7 +402,8 @@ async def run_scan_async(config: ScanConfig) -> ScanResult:
 
             output = redact_output(output, request.secret_values)
             written = write_outputs(
-                config, output, run, publication, timestamp=timestamp
+                config, output, run, publication, timestamp=timestamp,
+                stopped_reason=engine_result.stopped_reason,
             )
             gate_failed = evaluate_gate(output, config.fail_on)
 

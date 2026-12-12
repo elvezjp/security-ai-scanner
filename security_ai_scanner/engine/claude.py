@@ -32,7 +32,10 @@ DISALLOWED_TOOLS = [
 def _partial_stop_reason(message) -> str | None:
     """Normalize SDK termination metadata that means partial analysis."""
     terminal_reason = getattr(message, "terminal_reason", None)
-    if terminal_reason and terminal_reason != "completed":
+    if terminal_reason and terminal_reason != "completed" and (
+        not message.is_error
+        or terminal_reason in {"max_turns", "max_budget_usd", "aborted_streaming", "aborted_tools"}
+    ):
         return str(terminal_reason)
     subtype = getattr(message, "subtype", None)
     return {
@@ -73,7 +76,7 @@ def _build_env(request: ScanRequest) -> dict[str, str]:
     return env
 
 
-def _content_inspection(block, root: Path) -> bool:
+def _content_inspection(block, root: Path, excluded_paths: tuple[Path, ...]) -> bool:
     """Only scoped content reads qualify; filename discovery is not inspection."""
     if not isinstance(block.input, dict):
         return False
@@ -91,6 +94,8 @@ def _content_inspection(block, root: Path) -> bool:
         target = (root / path).resolve()
         if target != root and root not in target.parents:
             return False
+        if any(target.is_relative_to(path) for path in excluded_paths):
+            return False
         if block.name == "Read":
             offset = block.input.get("offset", 1)
             limit = block.input.get("limit", 1)
@@ -102,12 +107,12 @@ def _content_inspection(block, root: Path) -> bool:
             # the entire file or depending on the CLI's notice wording.
             with target.open("rb") as stream:
                 return next(islice(stream, offset - 1, offset), None) is not None
-        return target.exists()
+        return target.is_file() or target.is_dir()
     except (OSError, ValueError, RuntimeError):
         return False
 
 
-def _has_content(content) -> bool:
+def _has_content(content, tool, root: Path, excluded_paths: tuple[Path, ...]) -> bool:
     if isinstance(content, str):
         text = content.strip()
     elif isinstance(content, list):
@@ -118,7 +123,33 @@ def _has_content(content) -> bool:
         ).strip()
     else:
         return False
-    return bool(text) and text.lower() not in {"no matches found", "no matches"}
+    if not text or text.lower() in {"no matches found", "no matches"}:
+        return False
+    if tool.name != "Grep" or not excluded_paths:
+        return True
+    # A directory search may match only this run's own output. Require at
+    # least one in-scope source path in the returned grep lines in that case.
+    try:
+        base = (root / tool.input.get("path", ".")).resolve()
+        if not base.is_relative_to(root) or any(base.is_relative_to(p) for p in excluded_paths):
+            return False
+        if not any(p.is_relative_to(base) for p in excluded_paths):
+            return True
+    except (OSError, ValueError, RuntimeError):
+        return False
+    for line in text.splitlines():
+        separator = line.find(":", len(Path(line).drive))
+        if separator <= 0:
+            continue
+        for parent in (root, base):
+            try:
+                path = (parent / line[:separator]).resolve()
+                if (path.is_relative_to(base) and not any(path.is_relative_to(p) for p in excluded_paths)
+                        and path.is_file()):
+                    return True
+            except (OSError, ValueError, RuntimeError):
+                continue
+    return False
 
 
 class ClaudeAgentEngine(ScanEngine):
@@ -167,14 +198,19 @@ class ClaudeAgentEngine(ScanEngine):
             "model_requested": request.model,
             "model": request.model, "model_metadata": {},
         }, secrets)})
-        pending: set[str] = set()
+        pending: dict[str, ToolUseBlock] = {}
         root = request.cwd.resolve()
+        received_result = False
         try:
             async for message in query(prompt=request.prompt, options=options):
+                if received_result and isinstance(message, (AssistantMessage, UserMessage, ResultMessage)):
+                    raise EngineError("Unexpected messages after the final SDK result")
                 if isinstance(message, AssistantMessage):
                     for block in message.content:
-                        if isinstance(block, ToolUseBlock) and _content_inspection(block, root):
-                            pending.add(block.id)
+                        if isinstance(block, ToolUseBlock) and _content_inspection(
+                            block, root, request.excluded_paths
+                        ):
+                            pending[block.id] = block
                     if request.verbose:
                         for block in message.content:
                             if isinstance(block, TextBlock):
@@ -182,10 +218,13 @@ class ClaudeAgentEngine(ScanEngine):
                 elif isinstance(message, UserMessage) and isinstance(message.content, list):
                     for block in message.content:
                         if isinstance(block, ToolResultBlock) and block.tool_use_id in pending:
-                            pending.remove(block.tool_use_id)
-                            if not block.is_error and _has_content(block.content):
+                            tool = pending.pop(block.tool_use_id)
+                            if not block.is_error and _has_content(
+                                block.content, tool, root, request.excluded_paths
+                            ):
                                 result.successful_inspections += 1
                 elif isinstance(message, ResultMessage):
+                    received_result = True
                     result.structured_output = message.structured_output
                     # Only the agent's final response is trusted as the
                     # findings source. Intermediate assistant text quotes
@@ -207,6 +246,8 @@ class ClaudeAgentEngine(ScanEngine):
         except Exception as exc:
             raise EngineError(redact(f"Claude Agent SDK failed: {exc}", secrets)) from None
 
+        if not received_result:
+            raise EngineError("Claude Agent SDK ended without a final result")
         if not result.is_error and result.successful_inspections == 0:
             result.is_error = True
             result.structured_output = None

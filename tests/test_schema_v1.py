@@ -95,6 +95,28 @@ def test_incomplete_summary_validates(tmp_path, monkeypatch):
     assert result.summary["stopped"] == "future_reason"
 
 
+@pytest.mark.parametrize("metadata", [
+    {"duration_ms": -1},
+    {"total_tokens": True},
+    {"total_cost_usd": float("nan")},
+    {"total_cost_usd": -0.01},
+    {"stopped_reason": ""},
+    {"successful_inspections": 0},
+])
+def test_invalid_engine_metadata_cannot_publish_clean(tmp_path, monkeypatch, metadata):
+    engine = FixedEngine(EngineResult(
+        structured_output={"findings": [], "summary": "clean"}, **metadata
+    ))
+    monkeypatch.setattr("security_ai_scanner.runner.get_engine", lambda _: engine)
+    config = ScanConfig(target=tmp_path, output_dir=tmp_path / "out", engine="fixed")
+    with pytest.raises(EngineError) as caught:
+        run_scan(config)
+    summary = get_published_summary(caught.value)
+    _validate(summary, "native-summary-v1.schema.json")
+    assert summary["status"] == "error" and summary["outputs"] == {}
+    assert not (config.output_dir / "findings.json").exists()
+
+
 def test_error_model_validates_without_live_engine(tmp_path, monkeypatch):
     target = tmp_path / "repo"
     target.mkdir()
