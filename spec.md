@@ -110,7 +110,7 @@ The engine-facing `FINDINGS_SCHEMA` requests:
     }
   ],
   "summary": "string (required)",
-  "files_reviewed": "integer (optional)"
+  "files_reviewed": "nonnegative integer (optional)"
 }
 ```
 
@@ -119,8 +119,8 @@ run identity and subject required by the common specification.
 
 ### 3.1 Validation and normalization (`findings.py`)
 
-- A finding with an absent or empty title, severity, file, or description
-  raises `FindingsParseError`.
+- Title, severity, file, description and recommendation must be nonblank
+  strings. Missing or invalid values raise `FindingsParseError`.
 - Severity and confidence are compared case-insensitively after trimming
   whitespace. An unknown severity or confidence raises `FindingsParseError`;
   it is never rounded to another value, because rounding an unrecognized
@@ -143,6 +143,8 @@ run identity and subject required by the common specification.
   `FindingsParseError` rather than being skipped, so a quoted clean block
   cannot replace the real result. Multiple schema-valid candidates fail closed
   with `FindingsParseError`.
+- The scanner rejects duplicate JSON keys, malformed or truncated JSON
+  objects in fences, and extra unfenced findings beside a fenced answer.
 
 ## 4. Output specification
 
@@ -230,7 +232,8 @@ identity and subject values.
 - `stopped` is `budget_exceeded` or `max_turns`; the claude engine can also
   report `max_budget_usd` or another SDK terminal reason. A non-null `stopped`,
   including an unknown future value, means partial output and therefore
-  `status: incomplete`.
+  `status: incomplete`. The CLI and Markdown report mark these runs as
+  incomplete, including when the partial results contain no findings.
 - Every engine error flag is an execution error even if the engine supplied
   other output. A backend adapter may normalize a known limit or cancellation
   into non-error partial output by setting a non-null `stopped` reason; the
@@ -372,6 +375,8 @@ The OpenAI endpoint must return exactly one completion choice. Final answers req
 requires `finish_reason: "tool_calls"` and valid calls while tools are enabled.
 `length`, `content_filter`, refusal, missing/unknown termination metadata, and
 inconsistent tool states fail with exit code 2 even if the content is valid JSON.
+An explicit completion error, non-text content, or malformed usage also
+fails the run. A supplied `usage.total_tokens` must be a nonnegative integer.
 This also applies to the final request after a local turn/token limit; a normally
 finished partial answer still retains the existing `incomplete` status.
 
@@ -402,6 +407,9 @@ non-empty file qualifies; discovery, failed calls, skipped files, and invalid
 arguments do not. The Claude adapter correlates scoped `Read` or content-mode
 `Grep` calls with successful, non-empty SDK tool results; unpaired results,
 errors, filename-only discovery, and no-match responses do not qualify.
+Both adapters exclude requests targeting the scanner's output directory
+inside the scan tree. When writing directly into the target root, only the
+scanner's own artifact and lock paths are excluded.
 `successful_inspections` records qualifying operations in the summary, not
 unique files or coverage. The model's `files_reviewed` claim is not evidence.
 No qualifying inspection means exit 2, including at a limit. After genuine

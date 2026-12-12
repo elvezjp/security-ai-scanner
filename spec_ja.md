@@ -106,14 +106,14 @@ cli.py ──▶ runner.py ──▶ engine/ (アダプタ層) ──▶ AI バ�
     }
   ],
   "summary": "string（必須）",
-  "files_reviewed": "integer（任意）"
+  "files_reviewed": "0以上の整数（任意）"
 }
 ```
 
 ### 3.1 検証・正規化規則（findings.py）
 
-- `title`・`severity`・`file`・`description` が欠落・空の所見は
-  `FindingsParseError`
+- `title`・`severity`・`file`・`description`・`recommendation` は空白以外の文字を
+  含む文字列を必須とし、欠落や不正な値は `FindingsParseError` とする
 - `severity`と`confidence`は前後の空白を除去し、大文字小文字を区別せず比較する。
   未知の値は他の値へ丸めず`FindingsParseError`とする。未知のseverityを低く丸めると
   実際の問題がgateを通過し得るためである。`confidence`が欠落した場合だけ`medium`を
@@ -137,6 +137,8 @@ cli.py ──▶ runner.py ──▶ engine/ (アダプタ層) ──▶ AI バ�
   どれかを黙って採用せず `FindingsParseError` とする（スキャン対象
   リポジトリ由来の偽装ブロック混入に対するフェイルクローズ。
   SAIS-0001 / CWE-345 対応）
+- JSONのキーが重複する場合、フェンス内のJSONオブジェクトが壊れている場合や
+  途中で切れた場合、フェンスの外にも所見がある場合はエラーとする
 
 ## 4. 出力仕様
 
@@ -222,7 +224,8 @@ cli.py ──▶ runner.py ──▶ engine/ (アダプタ層) ──▶ AI バ�
 - `stopped` は早期終了の理由（`"budget_exceeded"` / `"max_turns"`。claude エンジンでは
   `"max_budget_usd"` や SDK のほかの終了理由もありうる）。
   通常完了時は `null`。未知の将来の値を含め、非 null は部分的な出力を意味し、
-  したがって `status: incomplete` とする
+  したがって `status: incomplete` とする。所見が0件の場合もCLIとMarkdownレポートに
+  スキャンが未完了であることを表示する
 - engineのerror flagは、他のoutputが存在しても常にexecution errorとする。
   backend adapterは、既知の上限到達またはcancelを、非nullの`stopped`理由を持つ
   non-errorな部分結果へ正規化してよい。その場合もrunnerはschema-validな最終所見を
@@ -356,6 +359,8 @@ OpenAIエンドポイントの応答は候補が1件で、最終回答には拒�
 伴わない`finish_reason: "stop"`を要求する。ツール実行の途中応答は、ツールが有効な場合の
 `finish_reason: "tool_calls"`と有効な呼び出しだけを受け付ける。`length`、`content_filter`、
 拒否、終了理由の欠落・未知の値、ツール状態の不整合は、有効なJSONがあっても終了コード2とする。
+応答にエラーが明示された場合、本文が文字列以外の場合、使用量の形式が不正な場合も
+終了コード2とする。`usage.total_tokens` が指定される場合は0以上の整数を要求する。
 ローカルのターン数・トークン予算到達後の最終要求にも適用する。その最終回答が正常終了した
 場合は、従来どおり有効な部分結果を`incomplete`として保持する。
 
@@ -389,7 +394,9 @@ OpenAIアダプターでは、空でない範囲の`read_file`、または空で
 `grep`を計上する。ファイル一覧の取得、失敗、スキップ、不正な引数は計上しない。
 Claudeアダプターでは、対象内の`Read`またはcontentモードの`Grep`呼び出しを、
 成功した空でないSDKツール応答と対応付ける。対応のない応答、エラー、ファイル名だけの
-探索、該当なしの応答は計上しない。summaryの`successful_inspections`は、この操作の
+探索、該当なしの応答は計上しない。両アダプターともスキャン対象内の出力ディレクトリを
+対象とする呼び出しは除外する。対象ルートに直接出力する場合はスキャナーの成果物と
+ロックファイルのパスだけを除外する。summaryの`successful_inspections`は、この操作の
 件数であり、ファイルの重複を除いた件数や網羅率ではない。モデルの`files_reviewed`の
 自己申告は検査実績としない。実績がなければ上限到達時も終了コード2とする。
 実績がある場合の有効な部分所見はincompleteのまま保持する。この確認が示すのは

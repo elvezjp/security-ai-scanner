@@ -37,6 +37,8 @@ class ScanRequest:
     #: per request stop early when the budget is reached; None = no cap.
     max_total_tokens: int | None = None
     secret_values: tuple[str, ...] = field(default=(), repr=False)
+    #: Resolved scanner artifacts under the target cannot prove source inspection.
+    excluded_paths: tuple[Path, ...] = ()
 
 
 @dataclass

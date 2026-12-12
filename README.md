@@ -31,7 +31,7 @@ model = "auto"
 auth_token_file = "~/.config/elvez-quality-gate/local-token"
 ```
 
-Create the token file privately and run `chmod 600` on POSIX. The file is read
+Use a private regular token file, never a symlink. Run `chmod 600` on POSIX. The file is read
 at each run, preserving all contents except one final LF or CRLF. Relative
 credential paths in a profile resolve against the configuration directory.
 A file readable by group/others, an invalid token, or a connection file inside

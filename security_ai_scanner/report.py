@@ -30,6 +30,8 @@ _LABELS = {
         "count": "Count",
         "findings": "Findings",
         "no_findings": "No findings. 🎉",
+        "incomplete": "Scan incomplete",
+        "partial_empty": "No findings were reported before the scan stopped.",
         "location": "Location",
         "confidence": "Confidence",
         "cwe": "CWE",
@@ -48,6 +50,8 @@ _LABELS = {
         "count": "件数",
         "findings": "検出結果",
         "no_findings": "検出された問題はありません。🎉",
+        "incomplete": "スキャン未完了",
+        "partial_empty": "スキャンが停止するまでに報告された所見はありません。",
         "location": "場所",
         "confidence": "確度",
         "cwe": "CWE",
@@ -70,6 +74,7 @@ class ReportMeta:
     target: str
     engine: str
     timestamp: datetime | None = None
+    stopped_reason: str | None = None
 
 
 def _labels(language: str) -> dict[str, str]:
@@ -140,6 +145,9 @@ def render_markdown(
 
     lines.append(f"# {labels['title']}")
     lines.append("")
+    if meta.stopped_reason is not None:
+        lines.append(f"**{labels['incomplete']}** ({_code_span(meta.stopped_reason)})")
+        lines.append("")
     lines.append(f"- {labels['target']}: `{meta.target}`")
     lines.append(f"- {labels['engine']}: {meta.engine}")
     lines.append(f"- {labels['date']}: {timestamp.strftime('%Y-%m-%d %H:%M UTC')}")
@@ -167,7 +175,7 @@ def render_markdown(
     lines.append(f"## {labels['findings']}")
     lines.append("")
     if not output.findings:
-        lines.append(labels["no_findings"])
+        lines.append(labels["no_findings" if meta.stopped_reason is None else "partial_empty"])
         lines.append("")
     for finding in output.findings:
         lines.append(

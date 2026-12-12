@@ -238,7 +238,8 @@ def _print_summary(result, config: ScanConfig) -> None:
     for finding in findings:
         counts[finding.severity] = counts.get(finding.severity, 0) + 1
     breakdown = ", ".join(f"{sev}: {n}" for sev, n in counts.items()) or "none"
-    print(f"Scan complete: {len(findings)} finding(s) ({breakdown})")
+    status = "incomplete" if result.summary["status"] == "incomplete" else "complete"
+    print(f"Scan {status}: {len(findings)} finding(s) ({breakdown})")
     for path in result.written_files:
         print(f"  wrote {path}")
     # A self-hosted endpoint bills nothing, so reporting the engine's

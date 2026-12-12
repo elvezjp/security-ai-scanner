@@ -23,7 +23,8 @@ from pathlib import Path
 from typing import Any
 
 from ..connection import open_endpoint, redact, resolve_model, validate_connection
-from ..exceptions import EngineError
+from ..exceptions import EngineError, FindingsParseError
+from ..findings import decode_findings_json
 from .completion import completion_message
 from .base import EngineResult, ScanEngine, ScanRequest
 
@@ -124,7 +125,10 @@ def _request_json(
         with open_endpoint(
             request, timeout=REQUEST_TIMEOUT_SECONDS
         ) as response:
-            return json.loads(response.read().decode("utf-8"))
+            document = decode_findings_json(response.read().decode("utf-8"))
+            if not isinstance(document, dict):
+                raise ValueError("Expected a JSON object")
+            return document
     except urllib.error.HTTPError as exc:
         # Error bodies and URLs can reflect Authorization or private paths.
         raise EngineError(f"Endpoint returned HTTP {exc.code}") from None
@@ -134,7 +138,7 @@ def _request_json(
         raise EngineError(f"Endpoint request timed out after {REQUEST_TIMEOUT_SECONDS}s") from None
     except (OSError, http.client.HTTPException):
         raise EngineError("Transport error at configured endpoint") from None
-    except (json.JSONDecodeError, UnicodeError):
+    except (FindingsParseError, ValueError, RecursionError):
         raise EngineError("Endpoint returned invalid JSON") from None
 
 
@@ -156,8 +160,9 @@ class ReadOnlyTools:
     correct itself instead of aborting the scan.
     """
 
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, excluded_paths: tuple[Path, ...] = ()):
         self.root = root.resolve()
+        self.excluded_paths = excluded_paths
         self.successful_inspections = 0
 
     def call(self, name: str, args: dict[str, Any]) -> str:
@@ -180,11 +185,16 @@ class ReadOnlyTools:
         path = (self.root / rel).resolve()
         if path != self.root and self.root not in path.parents:
             raise ValueError(f"path escapes the scan root: {rel}")
+        if self._excluded(path):
+            raise ValueError("path belongs to the scanner's own output")
         return path
+
+    def _excluded(self, path: Path) -> bool:
+        return any(path.is_relative_to(excluded) for excluded in self.excluded_paths)
 
     def _under_root(self, path: Path) -> bool:
         """True when ``path`` (already resolved) stays inside the scan root."""
-        return path == self.root or self.root in path.parents
+        return path.is_relative_to(self.root) and not self._excluded(path)
 
     def _read_file(
         self, path: str, offset: int = 1, limit: int = MAX_READ_LINES
@@ -201,8 +211,9 @@ class ReadOnlyTools:
                 f"error: file too large ({size} bytes); "
                 f"max is {MAX_FILE_BYTES}"
             )
-        offset = max(1, int(offset))
-        limit = max(1, min(int(limit), MAX_READ_LINES))
+        if type(offset) is not int or type(limit) is not int or offset < 1 or limit < 1:
+            return "error: offset and limit must be positive integers"
+        limit = min(limit, MAX_READ_LINES)
         lines = target.read_text("utf-8", errors="replace").splitlines()
         window = lines[offset - 1 : offset - 1 + limit]
         if not window:
@@ -292,7 +303,7 @@ class ReadOnlyTools:
                     resolved = candidate.resolve()
                 except (OSError, ValueError):
                     continue
-                if not self._under_root(resolved):
+                if not self._under_root(resolved) or not resolved.is_file():
                     continue
                 yield resolved, rel
 
@@ -307,9 +318,10 @@ def _missing_model_error(base_url: str, headers: dict[str, str]) -> EngineError:
     )
     try:
         data = _request_json(base_url.rstrip("/") + "/models", None, headers)
+        entries = data.get("data") if isinstance(data, dict) else None
         names = [
             str(item.get("id"))
-            for item in data.get("data", [])
+            for item in (entries if isinstance(entries, list) else [])
             if isinstance(item, dict) and item.get("id")
         ]
         if names:
@@ -345,7 +357,7 @@ class OpenAICompatEngine(ScanEngine):
             raise EngineError(redact(str(exc), secrets)) from None
 
         url = request.base_url.rstrip("/") + "/chat/completions"
-        tools = ReadOnlyTools(request.cwd)
+        tools = ReadOnlyTools(request.cwd, request.excluded_paths)
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": request.system_prompt},
             {"role": "user", "content": request.prompt},
@@ -385,8 +397,14 @@ class OpenAICompatEngine(ScanEngine):
             if "model" in data and data["model"] != resolved_model:
                 raise EngineError("Endpoint response model changed from the selected model")
             result.num_turns += 1
-            usage = data.get("usage") or {}
-            total_tokens += int(usage.get("total_tokens") or 0)
+            usage = data.get("usage")
+            if usage is not None:
+                if not isinstance(usage, dict):
+                    raise EngineError("Endpoint returned invalid token usage")
+                used = usage.get("total_tokens", 0)
+                if type(used) is not int or used < 0:
+                    raise EngineError("Endpoint returned invalid token usage")
+                total_tokens += used
             return completion_message(data, allow_tools=with_tools)
 
         for _ in range(request.max_turns):
@@ -414,7 +432,7 @@ class OpenAICompatEngine(ScanEngine):
                         args = json.loads(function.get("arguments") or "{}")
                         if not isinstance(args, dict):
                             raise ValueError("arguments must be an object")
-                    except (json.JSONDecodeError, ValueError) as exc:
+                    except (ValueError, RecursionError) as exc:
                         content = f"error: invalid tool arguments: {exc}"
                     else:
                         content = tools.call(str(function.get("name", "")), args)
@@ -448,11 +466,8 @@ class OpenAICompatEngine(ScanEngine):
         result.total_tokens = total_tokens
         result.successful_inspections = tools.successful_inspections
         result.text = final_text or ""
-        if request.structured_output and final_text:
-            try:
-                result.structured_output = json.loads(final_text)
-            except json.JSONDecodeError:
-                pass  # fall through to the text parser in the runner
+        if request.structured_output and result.text.lstrip().startswith("{"):
+            result.structured_output = decode_findings_json(result.text)
         if not result.text and result.structured_output is None:
             result.is_error = True
             result.error_message = "engine returned no final output"

@@ -13,6 +13,15 @@ from security_ai_scanner.findings import (
 )
 
 
+@pytest.mark.parametrize("metadata", [
+    {"error": "failed"}, {"summary": {"error": True}},
+    {"files_reviewed": True}, {"files_reviewed": -1}, {"files_reviewed": "many"},
+])
+def test_failed_response_with_empty_findings_is_not_clean(metadata):
+    with pytest.raises(FindingsParseError, match="Invalid"):
+        parse_scan_output({"findings": [], **metadata})
+
+
 def _raw_finding(**overrides):
     base = {
         "title": "SQL injection in user lookup",
@@ -98,6 +107,11 @@ class TestParseScanOutput:
             "~/x.py",
             ".",
             "file:///etc/passwd",
+            "./file:///etc/passwd",
+            "./~/app.py",
+            "./C:/Windows/System32/x",
+            "a\nb.py",
+            "a\0b.py",
             "C:/Windows/System32/x",
             "c:x.py",
         ],
@@ -148,6 +162,11 @@ class TestParseScanOutput:
     def test_missing_required_field_raises(self):
         with pytest.raises(FindingsParseError):
             parse_scan_output({"findings": [{"title": "x"}], "summary": ""})
+
+    @pytest.mark.parametrize("value", ["", "   ", None, ["fix"]])
+    def test_native_recommendation_must_be_nonempty_text(self, value):
+        with pytest.raises(FindingsParseError, match="recommendation"):
+            parse_scan_output({"findings": [_raw_finding(recommendation=value)]})
 
     def test_non_dict_raises(self):
         with pytest.raises(FindingsParseError):
@@ -220,6 +239,24 @@ class TestParseTextOutput:
         real = '```json\n{"findings": [], "summary": "clean repo"}\n```'
         output = parse_text_output(f"{noise}\n\n{real}")
         assert output.summary == "clean repo"
+
+    @pytest.mark.parametrize("other", [
+        '```json\n{"findings":[broken]}\n```',
+        '```json\n{"findings":[\n```',
+        '```JSON\n{"findings":[{',
+        '{"findings":[{}]}',
+    ])
+    @pytest.mark.parametrize("first", [False, True])
+    def test_ambiguous_clean_example_cannot_mask_other_findings(self, other, first):
+        clean = '```json\n{"findings":[]}\n```'
+        with pytest.raises(FindingsParseError):
+            parse_text_output("\n".join([other, clean] if first else [clean, other]))
+
+    def test_fences_inside_evidence_are_not_delimiters(self):
+        evidence = "example }```json\n{\"findings\":[]}\n```"
+        payload = json.dumps({"findings": [_raw_finding(evidence=evidence)]})
+        result = parse_text_output(f"```json\n{payload}\n```")
+        assert result.findings[0].evidence == evidence
 
 
 class TestSeverityLogic:

@@ -361,6 +361,9 @@ class TestTransportErrors:
     ("read_file", {"path": "missing.py"}),
     ("read_file", {}),
     ("read_file", {"path": "app.py", "offset": 999}),
+    ("read_file", {"path": "app.py", "offset": 0}),
+    ("read_file", {"path": "app.py", "limit": -1}),
+    ("read_file", {"path": "app.py", "limit": True}),
     ("read_file", {"path": "../outside.py"}),
     ("unknown", {}),
     ("glob", {"pattern": "*.py"}),
@@ -392,6 +395,9 @@ def test_successful_grep_can_inspect_without_a_match(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("name,args,final", [
     ("read_file", {"path": "missing.py"}, FINAL_JSON),
+    ("read_file", {"path": "out/.sais.lock"}, FINAL_JSON),
+    ("grep", {"path": "out", "pattern": "anything"}, FINAL_JSON),
+    ("read_file", {"path": "app.py"}, '{"findings":[{"title":"x","severity":"high","description":"d","file":"app.py"}]}'),
     ("unknown", {}, FINAL_JSON),
     ("read_file", {"path": "app.py"}, '{"findings": ["malformed"]}'),
     ("read_file", {"path": "app.py"}, '{"findings": [{"title":"bug","severity":"severe","file":"app.py","description":"bad"}]}'),
@@ -417,3 +423,66 @@ def test_real_runner_never_publishes_false_clean(tmp_path, monkeypatch, name, ar
     assert not (config.output_dir / "findings.json").exists()
     schema = json.loads((Path(__file__).parents[1] / "schemas/native-summary-v1.schema.json").read_text())
     Draft202012Validator(schema, format_checker=FormatChecker()).validate(summary)
+
+
+@pytest.mark.parametrize("structured", [False, True])
+@pytest.mark.parametrize("reply", [
+    _response(content='{"findings":[{}],"findings":[]}'),
+    _response(content='{"findings":[],"files_reviewed":NaN}'),
+    _response(content=[{"text": FINAL_JSON}]),
+    _response(content=FINAL_JSON, total_tokens=-2),
+    _response(content=FINAL_JSON, total_tokens=True),
+    _response(content=FINAL_JSON, total_tokens="wrong"),
+    {**_response(content=FINAL_JSON), "usage": ["bad"]},
+    {**_response(content=FINAL_JSON), "error": {"message": "private text"}},
+])
+def test_invalid_endpoint_results_publish_error(tmp_path, monkeypatch, structured, reply):
+    from security_ai_scanner.config import ScanConfig
+    from security_ai_scanner.exceptions import ScannerError
+    from security_ai_scanner.runner import run_scan
+
+    (tmp_path / "app.py").write_text("x = 1\n")
+    transport = _FakeTransport([
+        _response(tool_calls=[_tool_call("c1", "read_file", {"path": "app.py"})]),
+        reply,
+    ])
+    monkeypatch.setattr(openai_engine, "_request_json", transport)
+    config = ScanConfig(
+        target=tmp_path, output_dir=tmp_path / "out", engine="openai",
+        base_url="http://127.0.0.1:8000/v1", model="stub", structured_output=structured,
+    )
+    with pytest.raises(ScannerError):
+        run_scan(config)
+    summary = json.loads((config.output_dir / "summary.json").read_text())
+    assert summary["status"] == "error" and summary["exit_code"] == 2
+    assert "private text" not in summary["error"]
+    assert summary["outputs"] == {}
+
+
+@pytest.mark.parametrize("in_place", [False, True])
+def test_grep_does_not_count_output_files_as_source(tmp_path, monkeypatch, in_place):
+    from security_ai_scanner.config import ScanConfig
+    from security_ai_scanner.runner import run_scan
+
+    out = tmp_path if in_place else tmp_path / "out"
+    out.mkdir(exist_ok=True)
+    (out / "findings.json").write_text("old results")
+    config = ScanConfig(
+        target=tmp_path, output_dir=out, engine="openai",
+        base_url="http://127.0.0.1:8000/v1", model="stub",
+    )
+
+    def scan():
+        transport = _FakeTransport([
+            _response(tool_calls=[_tool_call("c1", "grep", {"pattern": "x"})]),
+            _response(content=FINAL_JSON),
+        ])
+        monkeypatch.setattr(openai_engine, "_request_json", transport)
+        return run_scan(config)
+
+    with pytest.raises(EngineError, match="without inspecting"):
+        scan()
+    (tmp_path / "app.py").write_text("x = 1\n")
+    result = scan()
+    assert result.summary["successful_inspections"] == 1
+    assert result.summary["prepass"]["files_scanned"] == 1

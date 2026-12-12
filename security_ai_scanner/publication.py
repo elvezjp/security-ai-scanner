@@ -21,7 +21,7 @@ class OutputPublication:
         self.output_dir = output_dir
         self.run_id = run_id
         self.lock_path = output_dir / LOCK_NAME
-        self._owns_lock = False
+        self._lock_identity: os.stat_result | None = None
 
     def __enter__(self) -> OutputPublication:
         try:
@@ -53,10 +53,10 @@ class OutputPublication:
                 separators=(",", ":"),
             ).encode("utf-8") + b"\n"
             with os.fdopen(descriptor, "wb") as stream:
+                self._lock_identity = os.fstat(stream.fileno())
                 stream.write(payload)
                 stream.flush()
                 os.fsync(stream.fileno())
-            self._owns_lock = True
             self._invalidate_stale_summary()
         except Exception:
             self._remove_owned_lock(ignore_errors=True)
@@ -64,10 +64,7 @@ class OutputPublication:
         return self
 
     def __exit__(self, exc_type, _exc, _traceback) -> bool:
-        try:
-            self._remove_owned_lock(ignore_errors=exc_type is not None)
-        finally:
-            self._owns_lock = False
+        self._remove_owned_lock(ignore_errors=exc_type is not None)
         return False
 
     def _invalidate_stale_summary(self) -> None:
@@ -80,10 +77,14 @@ class OutputPublication:
             ) from exc
 
     def _remove_owned_lock(self, *, ignore_errors: bool) -> None:
-        if not self._owns_lock and not self.lock_path.exists():
+        identity, self._lock_identity = self._lock_identity, None
+        if identity is None:
             return
         try:
-            self.lock_path.unlink(missing_ok=True)
+            if os.path.samestat(identity, self.lock_path.lstat()):
+                self.lock_path.unlink()
+        except FileNotFoundError:
+            pass
         except OSError as exc:
             if not ignore_errors:
                 raise PublicationError(
@@ -92,7 +93,7 @@ class OutputPublication:
 
     def write_text(self, name: str, content: str) -> Path:
         """Atomically replace one UTF-8 artifact in the locked directory."""
-        if not self._owns_lock:
+        if self._lock_identity is None:
             raise PublicationError("Output publication lock is not held")
         if Path(name).name != name:
             raise PublicationError(f"Artifact name must be a file name: {name!r}")
@@ -113,6 +114,8 @@ class OutputPublication:
                 stream.write(content.encode("utf-8"))
                 stream.flush()
                 os.fsync(stream.fileno())
+            if not os.path.samestat(self._lock_identity, self.lock_path.lstat()):
+                raise PublicationError("Output publication lock was replaced")
             os.replace(temporary_path, final_path)
         except OSError as exc:
             raise PublicationError(

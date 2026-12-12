@@ -34,7 +34,7 @@ def endpoint(models=None, response_model="fixture", status=200, reflect=False, f
             self.wfile.write(json.dumps(body).encode())
         def do_GET(self):
             calls.append(("GET", self.path, self.headers.get("Authorization"), None))
-            self.reply({"data":listed, "error":self.headers.get("Authorization")})
+            self.reply({"data":listed, "reflected_header":self.headers.get("Authorization")})
         def do_POST(self):
             payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             calls.append(("POST", self.path, self.headers.get("Authorization"), payload))

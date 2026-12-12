@@ -84,6 +84,27 @@ class TestMain:
         assert code == EXIT_OK
         assert "Scan complete: 0 finding(s)" in capsys.readouterr().out
 
+    @pytest.mark.parametrize("language,warning", [
+        ("en", "Scan incomplete"), ("ja", "スキャン未完了"),
+    ])
+    def test_partial_scan_is_marked_in_stdout_and_report(
+        self, repo, tmp_path, monkeypatch, capsys, language, warning
+    ):
+        self._patch_engine(
+            monkeypatch, EngineResult(
+                structured_output={"findings": [], "summary": "Partial scan"},
+                stopped_reason="max_turns",
+            )
+        )
+        out = tmp_path / "out"
+        code = main(["scan", str(repo), "-o", str(out), "--language", language])
+        assert code == EXIT_OK
+        assert "Scan incomplete" in capsys.readouterr().out
+        report = (out / "report.md").read_text(encoding="utf-8")
+        assert warning in report and "max_turns" in report
+        assert report.index(warning) < report.index("Partial scan")
+        assert "🎉" not in report
+
     def test_gate_failure_exit_one(self, repo, tmp_path, monkeypatch):
         self._patch_engine(
             monkeypatch,

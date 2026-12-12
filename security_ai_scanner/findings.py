@@ -126,10 +126,12 @@ def _enum_value(raw: Any, allowed: tuple[str, ...], name: str, index: int) -> st
 def _normalize_file(raw: Any, index: int) -> str:
     """Normalize a repository-root-relative POSIX path or fail closed."""
     path = str(raw).strip()
+    normalized = posixpath.normpath(path)
     if (
         "\\" in path
-        or path.startswith(("/", "~"))
-        or _SCHEME_OR_DRIVE_RE.match(path)
+        or any(char in path for char in "\0\r\n")
+        or normalized.startswith(("/", "~"))
+        or _SCHEME_OR_DRIVE_RE.match(normalized)
     ):
         raise FindingsParseError(
             f"Finding #{index} file must be a repository-relative POSIX path: "
@@ -139,7 +141,6 @@ def _normalize_file(raw: Any, index: int) -> str:
         raise FindingsParseError(
             f"Finding #{index} file escapes the repository root: {path!r}"
         )
-    normalized = posixpath.normpath(path)
     if normalized in ("", "."):
         raise FindingsParseError(f"Finding #{index} file is empty: {path!r}")
     return normalized
@@ -161,8 +162,8 @@ def _normalize_cwe(raw: Any) -> str | None:
 def _coerce_finding(raw: dict[str, Any], index: int) -> Finding:
     missing = [
         key
-        for key in ("title", "severity", "file", "description")
-        if not raw.get(key)
+        for key in ("title", "severity", "file", "description", "recommendation")
+        if not isinstance(raw.get(key), str) or not raw[key].strip()
     ]
     if missing:
         raise FindingsParseError(
@@ -176,13 +177,13 @@ def _coerce_finding(raw: dict[str, Any], index: int) -> Finding:
 
     try:
         start_line = max(1, int(raw.get("start_line", 1)))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         start_line = 1
     end_line_raw = raw.get("end_line")
     end_line: int | None
     try:
         end_line = int(end_line_raw) if end_line_raw is not None else None
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         end_line = None
     if end_line is not None and end_line < start_line:
         end_line = start_line
@@ -197,7 +198,7 @@ def _coerce_finding(raw: dict[str, Any], index: int) -> Finding:
         end_line=end_line,
         cwe=_normalize_cwe(raw.get("cwe")),
         description=str(raw["description"]),
-        recommendation=str(raw.get("recommendation", "")),
+        recommendation=raw["recommendation"],
         evidence=str(raw["evidence"]) if raw.get("evidence") else None,
     )
 
@@ -208,6 +209,8 @@ def parse_scan_output(obj: Any) -> ScanOutput:
         raise FindingsParseError(
             f"Engine output must be a JSON object, got {type(obj).__name__}"
         )
+    if obj.get("error") is not None or not isinstance(obj.get("summary", ""), str):
+        raise FindingsParseError("Invalid findings response")
     raw_findings = obj.get("findings")
     if not isinstance(raw_findings, list):
         raise FindingsParseError("Engine output is missing the 'findings' array")
@@ -223,16 +226,38 @@ def parse_scan_output(obj: Any) -> ScanOutput:
         finding.id = f"SAIS-{i + 1:04d}"
 
     files_reviewed = obj.get("files_reviewed")
+    if files_reviewed is not None and (type(files_reviewed) is not int or files_reviewed < 0):
+        raise FindingsParseError("Invalid files_reviewed count")
     return ScanOutput(
         findings=findings,
-        summary=str(obj.get("summary", "")),
-        files_reviewed=int(files_reviewed)
-        if isinstance(files_reviewed, int)
-        else None,
+        summary=obj.get("summary", ""),
+        files_reviewed=files_reviewed,
     )
 
 
-_JSON_BLOCK_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL)
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise FindingsParseError("Duplicate JSON key in engine output")
+    return obj
+
+
+def _invalid_constant(_value: str) -> None:
+    raise FindingsParseError("Invalid numeric constant in engine output")
+
+
+_DECODER = json.JSONDecoder(object_pairs_hook=_unique_object, parse_constant=_invalid_constant)
+_JSON_START = re.compile(r"```(?:json)?\s*(?=\{)", re.IGNORECASE)
+_JSON_END = re.compile(r"\s*```")
+_FINDINGS_KEY = re.compile(r'"findings"\s*:')
+
+
+def decode_findings_json(text: str) -> Any:
+    """Decode a single JSON answer without silently overwriting duplicate keys."""
+    try:
+        return _DECODER.decode(text)
+    except (ValueError, RecursionError) as exc:
+        raise FindingsParseError("Malformed JSON in engine output") from exc
 
 
 def parse_text_output(text: str) -> ScanOutput:
@@ -243,24 +268,32 @@ def parse_text_output(text: str) -> ScanOutput:
     fake "no findings" block there to bypass the CI gate — so ambiguity
     is treated as an error rather than silently picking one candidate.
     """
-    candidates = _JSON_BLOCK_RE.findall(text or "")
-    if not candidates:
-        stripped = (text or "").strip()
-        if stripped.startswith("{") and stripped.endswith("}"):
-            candidates = [stripped]
-
+    if not isinstance(text, str):
+        raise FindingsParseError("Engine output must be text")
+    if text.lstrip().startswith("{"):
+        return parse_scan_output(decode_findings_json(text))
     outputs: list[ScanOutput] = []
-    for candidate in candidates:
+    cursor = 0
+    while start := _JSON_START.search(text, cursor):
+        if _FINDINGS_KEY.search(text, cursor, start.start()):
+            raise FindingsParseError("Unexpected unfenced findings beside fenced output")
+        # Decode first so backticks inside an evidence string cannot close a fence.
         try:
-            obj = json.loads(candidate)
-        except json.JSONDecodeError:
-            continue
+            obj, end = _DECODER.raw_decode(text, start.end())
+        except (ValueError, RecursionError) as exc:
+            raise FindingsParseError("Malformed JSON block in engine output") from exc
+        close = _JSON_END.match(text, end)
+        if not close:
+            raise FindingsParseError("Missing closing fence after JSON block")
+        cursor = close.end()
         if not (isinstance(obj, dict) and "findings" in obj):
             continue  # an unrelated JSON example, not a findings candidate
         # A findings-shaped block that fails validation is never skipped:
         # skipping it could leave a quoted "clean" block as the only
         # candidate and let it pass the gate in place of the real result.
         outputs.append(parse_scan_output(obj))
+    if outputs and _FINDINGS_KEY.search(text, cursor):
+        raise FindingsParseError("Unexpected unfenced findings beside fenced output")
     if not outputs:
         raise FindingsParseError(
             "No parseable findings JSON found in engine output"
