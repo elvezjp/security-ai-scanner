@@ -51,7 +51,7 @@ _TAG = re.compile("[\U000e0000-\U000e007f]")
 _ZERO_WIDTH = re.compile(
     "[\u200b-\u200f\u2060-\u2064\u206a-\u206f\ufeff\u2028\u2029\u0085"
     "\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u3164\uffa0"
-    "\ufff9-\ufffb\U0001d173-\U0001d17a]"
+    "\ufff9-\ufffb\U0001bca0-\U0001bca3\U0001d173-\U0001d17a]"
 )
 #: Variation selectors can encode arbitrary bytes invisibly (one selector per
 #: byte, a known way to smuggle payloads and AI instructions).

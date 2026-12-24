@@ -257,7 +257,7 @@ def test_legitimate_variation_sequences_are_not_flagged(tmp_path):
 
 @pytest.mark.parametrize("char", [
     "\u3164", "\u115f", "\uffa0", "\u200e", "\u200f", "\u061c",
-    "\u2062", "\u206a", "\u180e", "\u00ad", "\u034f",
+    "\u2062", "\u206a", "\u180e", "\u00ad", "\u034f", "\U0001bca0",
 ])
 def test_other_invisible_characters_are_candidates(tmp_path, char):
     (tmp_path / "a.py").write_text(f"ok\nname{char} = 1\n", "utf-8")
