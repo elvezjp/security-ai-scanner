@@ -42,9 +42,10 @@ def _tool_call(call_id, name, arguments):
 class _FakeTransport:
     """Scripted stand-in for _request_json."""
 
-    def __init__(self, responses, models=None):
+    def __init__(self, responses, models=None, context_length=None):
         self.responses = list(responses)
         self.models = models
+        self.context_length = context_length
         self.requests = []
 
     def __call__(self, url, payload, headers):
@@ -52,7 +53,12 @@ class _FakeTransport:
         if url.endswith("/models") and payload is None:
             if self.models is None:
                 raise EngineError("no models endpoint")
-            return {"data": [{"id": name} for name in self.models]}
+            entries = [{"id": name} for name in self.models]
+            if self.context_length is not None:
+                for entry in entries:
+                    entry["meta"] = {"n_ctx_train": self.context_length}
+                    entry["context_length"] = self.context_length
+            return {"data": entries}
         return self.responses.pop(0)
 
 
@@ -142,9 +148,9 @@ class TestLoop:
         assert result.text == FINAL_FENCED
         assert result.total_tokens == 5600
         # The pending tool call was answered with a budget notice, not data,
-        # and the finalize request carried no tools.
+        # and the finalize request kept the same tools (prompt cache).
         finalize = transport.requests[2]["payload"]
-        assert "tools" not in finalize
+        assert finalize["tools"] == transport.requests[0]["payload"]["tools"]
         assert "budget exhausted" in finalize["messages"][-1]["content"].lower()
 
     def test_budget_exhausted_before_any_inspection_is_error(
@@ -202,12 +208,96 @@ class TestLoop:
 
         assert result.stopped_reason == "max_turns"
         assert result.text == FINAL_FENCED
-        assert "tools" not in transport.requests[1]["payload"]
+        assert transport.requests[1]["payload"]["tools"] == transport.requests[0]["payload"]["tools"]
 
-    def test_empty_final_output_is_error(self, tmp_path, monkeypatch):
-        transport = _FakeTransport([_response(content="")])
+    def test_final_turn_refuses_tool_calls_then_accepts_answer(self, tmp_path, monkeypatch):
+        (tmp_path / "app.py").write_text("x = 1\n", "utf-8")
+        read = lambda cid: _response(tool_calls=[_tool_call(cid, "read_file", {"path": "app.py"})])
+        transport = _FakeTransport([read("c1"), read("c2"), _response(content=FINAL_FENCED)])
+        result = _run(_request(tmp_path, max_turns=1), transport, monkeypatch)
+        assert result.stopped_reason == "max_turns"
+        assert result.text == FINAL_FENCED and result.final_tool_refusals == 1
+        refused = transport.requests[2]["payload"]["messages"][-1]
+        assert refused == {"role": "tool", "tool_call_id": "c2",
+                           "content": openai_engine.CLOSED_TOOL_MESSAGE}
+        assert result.successful_inspections == 1  # the refused call never ran
+
+    def test_persistent_tool_calls_on_final_turn_are_incomplete(self, tmp_path, monkeypatch):
+        (tmp_path / "app.py").write_text("x = 1\n", "utf-8")
+        read = lambda cid: _response(tool_calls=[_tool_call(cid, "read_file", {"path": "app.py"})])
+        transport = _FakeTransport([read(f"c{i}") for i in range(4)])
+        result = _run(_request(tmp_path, max_turns=1, structured_output=True), transport, monkeypatch)
+        assert result.is_error is False and result.stopped_reason == "max_turns"
+        assert result.structured_output == {"findings": [], "summary": ""}
+        assert result.final_tool_refusals == openai_engine.FINAL_TOOL_REFUSALS
+
+    def test_context_threshold_stops_and_finalizes(self, tmp_path, monkeypatch):
+        (tmp_path / "app.py").write_text("x = 1\n", "utf-8")
+        transport = _FakeTransport([
+            _response(tool_calls=[_tool_call("c1", "read_file", {"path": "app.py"})],
+                      total_tokens=900),
+            _response(content=FINAL_FENCED, total_tokens=950),
+        ], models=["m"], context_length=1000)
+        result = _run(_request(tmp_path, model="auto"), transport, monkeypatch)
+        assert result.stopped_reason == "context_limit" and result.text == FINAL_FENCED
+        assert result.context_window == {"tokens": 1000, "threshold": 850,
+                                         "largest_request_tokens": 950}
+        assert "context window" in transport.requests[-1]["payload"]["messages"][-1]["content"].lower()
+
+    def test_below_context_threshold_continues(self, tmp_path, monkeypatch):
+        (tmp_path / "app.py").write_text("x = 1\n", "utf-8")
+        transport = _FakeTransport([
+            _response(tool_calls=[_tool_call("c1", "read_file", {"path": "app.py"})],
+                      total_tokens=100),
+            _response(content=FINAL_FENCED, total_tokens=200),
+        ], models=["m"], context_length=1000)
+        result = _run(_request(tmp_path, model="auto"), transport, monkeypatch)
+        assert result.stopped_reason is None
+
+    def test_truncated_generation_is_context_limit(self, tmp_path, monkeypatch):
+        (tmp_path / "app.py").write_text("x = 1\n", "utf-8")
+        truncated = _response(content="{\"findings\": [")
+        truncated["choices"][0]["finish_reason"] = "length"
+        transport = _FakeTransport([
+            _response(tool_calls=[_tool_call("c1", "read_file", {"path": "app.py"})]),
+            truncated,
+        ])
+        result = _run(_request(tmp_path, structured_output=True), transport, monkeypatch)
+        assert result.is_error is False and result.stopped_reason == "context_limit"
+        assert result.structured_output == {"findings": [], "summary": ""}
+        assert [r["finish_reason"] for r in result.response_diagnostics] == ["tool_calls", "length"]
+
+    def test_response_diagnostics_hold_metadata_only(self, tmp_path, monkeypatch):
+        (tmp_path / "app.py").write_text("x = 1\n", "utf-8")
+        transport = _FakeTransport([
+            _response(tool_calls=[_tool_call("c1", "read_file", {"path": "app.py"})]),
+            _response(content=FINAL_FENCED),
+        ])
+        result = _run(_request(tmp_path), transport, monkeypatch)
+        first, second = result.response_diagnostics
+        assert first["outcome"] == "tool_calls" and first["tool_calls"] == 1
+        assert second["outcome"] == "final" and second["content_chars"] == len(FINAL_FENCED)
+        assert "x = 1" not in json.dumps(result.diagnostics())
+
+    def test_empty_final_output_is_retried_once_then_error(self, tmp_path, monkeypatch):
+        transport = _FakeTransport([_response(content=""), _response(content="")])
         result = _run(_request(tmp_path), transport, monkeypatch)
         assert result.is_error is True
+        assert result.empty_response_retries == 1
+        assert [r["outcome"] for r in result.response_diagnostics] == ["empty_final"] * 2
+
+    def test_endpoint_failure_carries_diagnostics(self, tmp_path, monkeypatch):
+        from security_ai_scanner.exceptions import get_engine_diagnostics
+        (tmp_path / "app.py").write_text("x = 1\n", "utf-8")
+        transport = _FakeTransport([
+            _response(tool_calls=[_tool_call("c1", "read_file", {"path": "app.py"})]),
+            {"choices": "broken"},
+        ])
+        with pytest.raises(EngineError) as exc:
+            _run(_request(tmp_path), transport, monkeypatch)
+        diagnostics = get_engine_diagnostics(exc.value)
+        assert diagnostics["num_turns"] == 2
+        assert [r["outcome"] for r in diagnostics["responses"]] == ["tool_calls", "invalid_response"]
 
 
 class TestPreflight:

@@ -28,11 +28,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - New prepass candidates: words mixing Latin with look-alike letters
   (homoglyphs), U+0085/U+2028/U+2029, and lockfile entries resolved over HTTP,
   with credentials, or outside the default registries
+- Variation selectors outside a legitimate variation sequence are now a `high`
+  prepass finding (CWE-1427): each can encode one invisible byte. Hangul
+  fillers, direction marks, soft hyphen, invisible math operators and other
+  invisible format characters are new candidates
+- The openai engine never turns an early stop into a crash or a clean pass:
+  the final request keeps the same tools and refuses further tool calls (at
+  most 2), a request reaching 85% of the reported context window or a
+  truncated generation stops the scan as `stopped: context_limit`, and a
+  stopped scan without an answer is `incomplete` with no findings (#67)
 
 ### Added
 
 - `--reasoning-effort`, `SAIS_REASONING_EFFORT` and the profile field
   `reasoning_effort` for the openai engine (#66)
+- `diagnostics` in `summary.json` (openai engine, metadata only): per-request
+  outcome, finish reason, duration, tokens and sizes; error summaries also
+  carry `engine`, `duration_ms`, `total_tokens` and `provenance`. An empty
+  answer is retried once (#68)
 
 - Unknown finding severity or confidence now fails the run (exit 2) instead of
   being rounded to `info` / `medium`. On the text-parsing path used with

@@ -20,7 +20,9 @@ from .exceptions import (
     FindingsParseError,
     PublicationError,
     ScannerError,
+    attach_engine_diagnostics,
     attach_published_summary,
+    get_engine_diagnostics,
 )
 from .findings import (
     FINDINGS_SCHEMA,
@@ -268,6 +270,7 @@ def build_summary(
     run: NativeRun,
     prepass: PrepassResult | None = None,
     verification: VerificationResult | None = None,
+    secret_values: tuple[str, ...] = (),
 ) -> dict:
     """Build the machine-readable run summary.
 
@@ -307,6 +310,11 @@ def build_summary(
             if engine_result.candidate_coverage is not None
             else {}
         ),
+        **(
+            {"diagnostics": redact(engine_result.diagnostics(), secret_values)}
+            if engine_result.response_diagnostics
+            else {}
+        ),
         "outputs": outputs,
     }
 
@@ -326,18 +334,31 @@ def build_error_summary(
     run: NativeRun,
     *,
     message: str,
+    diagnostics: dict | None = None,
 ) -> dict:
-    """Build a schema-version-1 error object for S3 publication handling."""
+    """Build a schema-version-1 error object for S3 publication handling.
+
+    ``diagnostics`` is engine metadata (never prompts or answers) so an
+    operator can tell an endpoint fault from a model that stopped talking.
+    """
+    def counter(name: str) -> int | None:
+        value = (diagnostics or {}).get(name)
+        return value if type(value) is int and value >= 0 else None
+
+    provenance = (diagnostics or {}).get("provenance")
     return {
         **run.metadata(tool=TOOL_NAME, version=__version__),
         "status": "error",
+        "engine": config.engine,
         "stopped": None,
         "exit_code": 2,
         "counts": severity_counts(ScanOutput(findings=[])),
         "gate": {"fail_on": config.fail_on, "failed": False},
-        "duration_ms": None,
-        "total_tokens": None,
+        "duration_ms": counter("duration_ms"),
+        "total_tokens": counter("total_tokens"),
         "cost_usd": None,
+        **({"provenance": provenance} if isinstance(provenance, dict) else {}),
+        **({"diagnostics": diagnostics} if diagnostics else {}),
         "outputs": {},
         "error": message,
     }
@@ -354,6 +375,7 @@ def publish_error_summary(
         config,
         run,
         message=str(error) or type(error).__name__,
+        diagnostics=get_engine_diagnostics(error),
     )
     try:
         publication.write_text(
@@ -421,10 +443,15 @@ async def run_scan_async(config: ScanConfig) -> ScanResult:
 
             engine_result = await engine.run(request)
             if engine_result.is_error:
-                raise EngineError(
+                error = EngineError(
                     "Engine reported an error: "
                     f"{engine_result.error_message or 'unknown'}"
                 )
+                if engine_result.response_diagnostics:
+                    attach_engine_diagnostics(
+                        error, redact(engine_result.diagnostics(), request.secret_values)
+                    )
+                raise error
 
             _validate_run_metadata(engine_result)
             try:
@@ -446,7 +473,7 @@ async def run_scan_async(config: ScanConfig) -> ScanResult:
 
             summary = build_summary(
                 config, output, engine_result, written, gate_failed, run, prepass,
-                verification,
+                verification, request.secret_values,
             )
             summary_path = publication.write_text(
                 "summary.json",

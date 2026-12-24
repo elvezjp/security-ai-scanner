@@ -83,17 +83,34 @@ def invocation(tmp_path, monkeypatch):
 def test_final_request_after_turn_limit_still_requires_normal_stop(invocation, capsys, abnormal):
     run, output, _, _ = invocation
     with endpoint(finish_reason="length" if abnormal else "stop") as (url, calls):
-        assert run(url, "--max-turns", "1") == (2 if abnormal else 0)
+        assert run(url, "--max-turns", "1") == 0
     summary = json.loads(capsys.readouterr().out)
-    assert summary["status"] == ("error" if abnormal else "incomplete")
-    if not abnormal:
-        assert summary["stopped"] == "max_turns"
+    # A truncated final answer is never accepted, but the scan stopped early
+    # rather than failed: incomplete with no findings, never completed.
+    assert summary["status"] == "incomplete"
+    assert summary["stopped"] == ("context_limit" if abnormal else "max_turns")
+    if abnormal:
+        assert summary["counts"]["total"] == 0
+    assert [r["finish_reason"] for r in summary["diagnostics"]["responses"]][-1] == (
+        "length" if abnormal else "stop"
+    )
     requests = [c[3] for c in calls if c[0] == "POST"]
-    assert len(requests) == 2 and "tools" not in requests[-1]
+    # The final request keeps the same tools so a prompt cache survives.
+    assert len(requests) == 2 and requests[-1].get("tools") == requests[0].get("tools")
+
+
+def test_truncated_generation_is_incomplete_never_clean(invocation, capsys):
+    run, output, _, _ = invocation
+    with endpoint(finish_reason="length") as (url, _):
+        assert run(url) == 0
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["status"] == "incomplete" and summary["stopped"] == "context_limit"
+    published = json.loads((output / "findings.json").read_text())
+    assert published["findings"] == []
 
 
 @pytest.mark.parametrize("reason,refusal", [
-    ("length", None), ("content_filter", None), (None, None),
+    ("content_filter", None), (None, None),
     ("unknown", None), ("stop", "private refusal detail"),
 ])
 def test_abnormal_completion_cannot_publish_clean_results(invocation, capsys, reason, refusal):
@@ -109,6 +126,11 @@ def test_abnormal_completion_cannot_publish_clean_results(invocation, capsys, re
     summary = json.loads(captured.out)
     assert summary["status"] == "error"
     assert summary["exit_code"] == 2 and summary["outputs"] == {}
+    assert summary["engine"] == "openai"
+    # Error summaries say what the endpoint did, as metadata only.
+    if reason == "content_filter":
+        assert summary["diagnostics"]["responses"][-1]["finish_reason"] == "content_filter"
+        assert summary["duration_ms"] is not None and summary["provenance"]["model"] == "fixture"
     assert summary["run_id"] != previous_run
     assert json.loads((output / "findings.json").read_text())["run_id"] == previous_run
     assert not (output / "findings.sarif").exists()

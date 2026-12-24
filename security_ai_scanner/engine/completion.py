@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from ..exceptions import EngineError
+from ..exceptions import EngineError, GenerationTruncatedError
 
 
 def completion_message(data: dict[str, Any], *, allow_tools: bool) -> dict[str, Any]:
@@ -27,7 +27,7 @@ def completion_message(data: dict[str, Any], *, allow_tools: bool) -> dict[str, 
         raise EngineError("Endpoint returned non-text answer content")
     reason = choice.get("finish_reason")
     if reason == "length":
-        raise EngineError("Endpoint truncated generation (finish_reason=length)")
+        raise GenerationTruncatedError("Endpoint truncated generation (finish_reason=length)")
     if reason == "content_filter":
         raise EngineError("Endpoint filtered generation (finish_reason=content_filter)")
     if reason not in ("stop", "tool_calls"):

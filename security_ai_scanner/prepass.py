@@ -45,7 +45,48 @@ _BIDI = re.compile("[\u202a-\u202e\u2066-\u2069]")
 _TAG = re.compile("[\U000e0000-\U000e007f]")
 #: Zero-width characters, plus separators that some tools (and Python's
 #: str.splitlines) treat as line breaks while Git and most editors do not.
-_ZERO_WIDTH = re.compile("[\u200b-\u200d\u2060\ufeff\u2028\u2029\u0085]")
+#: Also other characters that render as nothing (Hangul fillers, soft hyphen,
+#: invisible math operators, direction marks, deprecated format controls).
+#: Each is a lead for the model, not a finding: some have legitimate uses.
+_ZERO_WIDTH = re.compile(
+    "[\u200b-\u200f\u2060-\u2064\u206a-\u206f\ufeff\u2028\u2029\u0085"
+    "\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u3164\uffa0"
+    "\ufff9-\ufffb\U0001d173-\U0001d17a]"
+)
+#: Variation selectors can encode arbitrary bytes invisibly (one selector per
+#: byte, a known way to smuggle payloads and AI instructions).
+_SELECTORS = re.compile("[\ufe00-\ufe0f\U000e0100-\U000e01ef]")
+_KEYCAP_BASES = frozenset("#*0123456789")
+
+
+def _is_ideograph(char: str) -> bool:
+    code = ord(char)
+    return (0x3400 <= code <= 0x4DBF or 0x4E00 <= code <= 0x9FFF
+            or 0xF900 <= code <= 0xFAFF or 0x20000 <= code <= 0x3FFFF)
+
+
+def _misplaced_selectors(line: str) -> int:
+    """Count selectors that cannot be a legitimate variation sequence.
+
+    Legitimate uses select a glyph for the one character before: an emoji or
+    symbol (U+FE0E/U+FE0F), a keycap base, or an ideograph (CJK compatibility
+    and ideographic variation sequences, common in Japanese names). A selector
+    at line start, after another selector, after other ASCII, or a
+    supplementary selector after anything but an ideograph, has no such use.
+    """
+    count = 0
+    for match in _SELECTORS.finditer(line):
+        index = match.start()
+        before = line[index - 1] if index else ""
+        if not before or _SELECTORS.fullmatch(before):
+            count += 1
+        elif ord(before) < 0x80:
+            count += before not in _KEYCAP_BASES
+        elif ord(match.group()) > 0xFFFF:
+            count += not _is_ideograph(before)
+    return count
+
+
 _ENCODED_BLOB = re.compile(r"[A-Za-z0-9+/]{200,}={0,2}|[0-9a-fA-F]{200,}")
 _INSTRUCTION_PATTERNS = tuple(
     re.compile(pattern, re.IGNORECASE)
@@ -105,10 +146,12 @@ _TITLES = {
     "en": {
         "bidi": "Bidirectional control characters can hide code from reviewers",
         "tag": "Invisible Unicode tag characters can carry hidden AI instructions",
+        "variation": "Out-of-place variation selectors can carry hidden data",
     },
     "ja": {
         "bidi": "双方向制御文字によってレビュー時にコードが偽装され得る",
         "tag": "不可視のUnicodeタグ文字がAI向けの隠れた指示を運び得る",
+        "variation": "文脈に合わない異体字セレクタが隠れたデータを運び得る",
     },
 }
 _DESCRIPTIONS = {
@@ -126,6 +169,13 @@ _DESCRIPTIONS = {
             "invisible to people but readable by language models, and are "
             "used to hide prompt-injection instructions."
         ),
+        "variation": (
+            "Detected deterministically before the AI scan: {count} variation "
+            "selector(s) on line(s) {lines} that do not follow an emoji or "
+            "ideograph. Each selector is invisible and can encode one byte, "
+            "so a run of them can hide a payload or instructions for an AI "
+            "reader."
+        ),
     },
     "ja": {
         "bidi": (
@@ -138,6 +188,11 @@ _DESCRIPTIONS = {
             "AIスキャン前の決定論検査で検出: {lines}行目にUnicodeタグ文字"
             "（U+E0000〜U+E007F）が{count}個あります。人には見えず言語モデルには"
             "読めるため、プロンプトインジェクションの指示を隠すのに使われます。"
+        ),
+        "variation": (
+            "AIスキャン前の決定論検査で検出: {lines}行目に、絵文字や漢字の後ろ"
+            "ではない異体字セレクタが{count}個あります。セレクタは見えず1個で"
+            "1バイトを表せるため、並べると実行コードやAI向けの指示を隠せます。"
         ),
     },
 }
@@ -152,6 +207,10 @@ _RECOMMENDATIONS = {
             "Remove the tag characters and review who introduced them; "
             "they have no legitimate use in source code."
         ),
+        "variation": (
+            "Remove the selectors and review who introduced them, and check "
+            "for code that decodes them (for example, eval of decoded text)."
+        ),
     },
     "ja": {
         "bidi": (
@@ -162,9 +221,13 @@ _RECOMMENDATIONS = {
             "タグ文字を削除し、誰が混入させたかを確認してください。"
             "ソースコードでの正当な用途はありません。"
         ),
+        "variation": (
+            "セレクタを削除して誰が混入させたかを確認し、それを復号して実行する"
+            "コード（復号した文字列の eval など）がないか確認してください。"
+        ),
     },
 }
-_CWE = {"bidi": "CWE-451", "tag": "CWE-1427"}
+_CWE = {"bidi": "CWE-451", "tag": "CWE-1427", "variation": "CWE-1427"}
 
 
 @dataclass(frozen=True)
@@ -425,6 +488,7 @@ def run_prepass(
 
         bidi: list[tuple[int, int]] = []
         tag: list[tuple[int, int]] = []
+        variation: list[tuple[int, int]] = []
         long_line = False
         for lineno, line in enumerate(source_lines(text), 1):
             if len(line) > MAX_LINE_CHARS:
@@ -433,6 +497,8 @@ def run_prepass(
                 bidi.append((lineno, len(found)))
             if found := _TAG.findall(line):
                 tag.append((lineno, len(found)))
+            if found := _misplaced_selectors(line):
+                variation.append((lineno, found))
             if lineno == 1 and line.startswith("\ufeff"):
                 line = line[1:]  # a byte order mark, not hidden content
             if _mixed_script(line):
@@ -441,7 +507,7 @@ def run_prepass(
                 )
             if _ZERO_WIDTH.search(line):
                 result.candidates.append(
-                    Candidate("zero_width", rel, lineno, "zero-width character")
+                    Candidate("zero_width", rel, lineno, "invisible or zero-width character")
                 )
             for index, pattern in enumerate(_INSTRUCTION_PATTERNS):
                 if pattern.search(line):
@@ -464,6 +530,8 @@ def run_prepass(
             result.findings.append(_finding("bidi", rel, bidi, language))
         if tag:
             result.findings.append(_finding("tag", rel, tag, language))
+        if variation:
+            result.findings.append(_finding("variation", rel, variation, language))
     return result
 
 

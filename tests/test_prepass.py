@@ -236,3 +236,29 @@ def test_line_numbers_follow_git_not_splitlines(tmp_path):
 def test_lone_cr_is_not_a_line_break(tmp_path):
     (tmp_path / "x.py").write_text("a=1\rb=2\n# x\u202e y\n", newline="")
     assert [f.start_line for f in run_prepass(tmp_path).findings] == [2]
+
+
+def test_smuggled_variation_selectors_are_findings(tmp_path):
+    payload = "".join(chr(0xE0100 + b) for b in b"eval")
+    (tmp_path / "a.js").write_text(f"const s = 'x{payload}';\nok\n", "utf-8")
+    result = run_prepass(tmp_path, language="ja")
+    [finding] = result.findings
+    assert (finding.file, finding.start_line, finding.cwe) == ("a.js", 1, "CWE-1427")
+    assert "4個" in finding.description
+
+
+def test_legitimate_variation_sequences_are_not_flagged(tmp_path):
+    # Emoji presentation, keycaps, CJK variants and Japanese name IVS.
+    text = "msg = '❤️ ☺︎ 1️⃣ #️⃣ 漢\ufe00 葛\U000e0100城'\n"
+    (tmp_path / "a.py").write_text(text, "utf-8")
+    result = run_prepass(tmp_path)
+    assert result.findings == [] and result.candidates == []
+
+
+@pytest.mark.parametrize("char", [
+    "\u3164", "\u115f", "\uffa0", "\u200e", "\u200f", "\u061c",
+    "\u2062", "\u206a", "\u180e", "\u00ad", "\u034f",
+])
+def test_other_invisible_characters_are_candidates(tmp_path, char):
+    (tmp_path / "a.py").write_text(f"ok\nname{char} = 1\n", "utf-8")
+    assert _kinds(run_prepass(tmp_path)) == [("zero_width", "a.py", 2)]

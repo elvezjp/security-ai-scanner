@@ -233,7 +233,7 @@ cli.py ──▶ runner.py ──▶ engine/ (アダプタ層) ──▶ AI バ�
   課金が発生しないため `null`。エンジンが計上できない場合も `null`
 - `total_tokens` は、openai エンジンではサーバーが返した `usage` だけを数える
   （サーバーが返さなければ0）
-- `stopped` は早期終了の理由（`"budget_exceeded"` / `"max_turns"`。claude エンジンでは
+- `stopped` は早期終了の理由（`"budget_exceeded"` / `"max_turns"` / `"context_limit"`。claude エンジンでは
   `"max_budget_usd"` や SDK のほかの終了理由もありうる）。
   通常完了時は `null`。未知の将来の値を含め、非 null は部分的な出力を意味し、
   したがって `status: incomplete` とする。所見が0件の場合もCLIとMarkdownレポートに
@@ -242,6 +242,12 @@ cli.py ──▶ runner.py ──▶ engine/ (アダプタ層) ──▶ AI バ�
   backend adapterは、既知の上限到達またはcancelを、非nullの`stopped`理由を持つ
   non-errorな部分結果へ正規化してよい。その場合もrunnerはschema-validな最終所見を
   必須とし、検証成功時だけ`incomplete`として確定する
+- openai エンジンは早期終了するとき、同じツール定義のまま最終回答を求め（サーバーの
+  プロンプトキャッシュが効くように）、それでも呼ばれたツールには最大2回まで拒否を返す。
+  ツールを呼び続けたり何も答えなかったりしたモデルは所見0件の`status: incomplete`となり、
+  クリーンな`completed`にはならない。`context_limit`は、リクエストがモデルの報告する
+  `context_length`の85%に達したとき（以後ツールを使わせない）か、エンドポイントが生成を
+  打ち切ったとき（`finish_reason: length`）に記録する。打ち切られた回答は解析しない
 - `outputs`は実際に公開したsummary以外の成果物だけを含み、各要素に`path`、
   最終byte列の`sha256`、`bytes`を持つ。自己digestを格納できないため
   `summary.json`自身を含めない
@@ -256,7 +262,8 @@ cli.py ──▶ runner.py ──▶ engine/ (アダプタ層) ──▶ AI バ�
   一時ファイルを削除する。lock fileと一時ファイルは成果物ではなく制御用データとする
 - 確定できたerror summaryは現在のrun identity、`status: error`、`stopped: null`、
   `exit_code: 2`、全件数0、`failed: false`のlocal gate、nullのusage field、空の
-  `outputs`、人が読める`error` messageを持つ。同じoutput lockの下でatomicに確定し、
+  `outputs`、人が読める`error` messageを持つ。`engine`も記録し、openai エンジンが
+  リクエストを送っていれば`duration_ms`、`total_tokens`、`provenance`、`diagnostics`も入る。同じoutput lockの下でatomicに確定し、
   失敗runが途中まで書いたsummary以外の成果物より優先する
 - execution error時の`--json`は、公開できたerror summaryのobjectをstdoutへ
   書き、summaryを公開できなかった場合は何も書かない。いずれの場合も
@@ -269,9 +276,16 @@ cli.py ──▶ runner.py ──▶ engine/ (アダプタ層) ──▶ AI バ�
 - `candidate_coverage`は、ファイルの読み取りを観測できるエンジン（openai エンジン）が、
   プリパスに候補があった場合だけ書く。プロンプトに渡した候補ファイルの数、そのうちモデルが
   `read_file`で開いた数、開かなかったファイル（最大50件）、1回の再指示（§6.1）を送ったかを記録する
+- `diagnostics`（openai エンジン）はメタデータだけで、プロンプト・回答・ツール引数・推論は
+  含めない。ターン数、所要時間、トークン、検査数、空回答の再試行、最終ターンで拒否した
+  ツール呼び出し、サーバーが報告した場合のコンテキスト長としきい値、リクエストごとの結果
+  （`tool_calls`、`final`、`empty_final`、`transport_error`、`invalid_response`）、
+  `finish_reason`、`duration_ms`、トークン数、`content_chars`、`reasoning_content_chars`、
+  ツール呼び出し数を記録する。エンドポイントの障害とモデルが答えなくなったことを
+  見分けるためのもの。内容が空の応答は1回だけ再試行する
 - `provenance`はエンジンとモデル（共通接続設定の契約）、`successful_inspections`は
   内容を検査した操作の件数（§5.2）を記録する。completedとincompleteのrunに入り、
-  error summaryには含めない
+  error summaryには`diagnostics`があるときだけ`provenance`が入る
 
 ### 4.1 SARIF マッピング
 
@@ -442,8 +456,8 @@ Claudeアダプターでは、対象内の`Read`またはcontentモードの`Gre
 
 | 結果 | 内容 | 扱い |
 |---|---|---|
-| 所見 | 双方向制御文字 U+202A〜U+202E、U+2066〜U+2069（CWE-451、Trojan Source）、Unicodeタグ文字 U+E0000〜U+E007F（CWE-1427） | ファイルと種類ごとに1件、severity・confidenceとも`high`の所見として解析後に追加する。エンジンは消せず、同じファイル・CWEのエンジン所見は置き換える |
-| 候補 | AIツール向けの指示らしい文（英語・日本語）、ゼロ幅文字とU+0085・U+2028・U+2029、ラテン文字と見た目の似たキリル・ギリシャ・アルメニア・チェロキー文字を混ぜた語（同形異字、CVE-2021-42694）、平文HTTP・認証情報付き・既定の公開レジストリ以外を指すlockfileの項目（lockfileごとに最大5件）、エージェント設定（`AGENTS.md`、`CLAUDE.md`、`.cursorrules`、MCP設定など）、インストールフック（`setup.py`、`.pth`、npmのlifecycle script）、CI設定、200文字以上のエンコード文字列 | 判断すべき場所としてエンジンに渡す。それ自体は所見にしない |
+| 所見 | 双方向制御文字 U+202A〜U+202E、U+2066〜U+2069（CWE-451、Trojan Source）、Unicodeタグ文字 U+E0000〜U+E007F（CWE-1427）、異体字セレクタ（U+FE00〜U+FE0F、U+E0100〜U+E01EF）のうち行頭・セレクタの直後・キーキャップの基底以外のASCIIの直後にあるもの、および漢字以外の直後にある補助セレクタ（1個で隠れた1バイトを表せるため。CWE-1427） | ファイルと種類ごとに1件、severity・confidenceとも`high`の所見として解析後に追加する。エンジンは消せず、同じファイル・CWEのエンジン所見は置き換える |
+| 候補 | AIツール向けの指示らしい文（英語・日本語）、ゼロ幅文字などの不可視文字（U+200B〜U+200F、U+2060〜U+2064、U+206A〜U+206F、ソフトハイフン、U+034F、U+061C、ハングルのフィラー、U+17B4・U+17B5、U+180E、U+FFF9〜U+FFFB、U+1D173〜U+1D17A）とU+0085・U+2028・U+2029、ラテン文字と見た目の似たキリル・ギリシャ・アルメニア・チェロキー文字を混ぜた語（同形異字、CVE-2021-42694）、平文HTTP・認証情報付き・既定の公開レジストリ以外を指すlockfileの項目（lockfileごとに最大5件）、エージェント設定（`AGENTS.md`、`CLAUDE.md`、`.cursorrules`、MCP設定など）、インストールフック（`setup.py`、`.pth`、npmのlifecycle script）、CI設定、200文字以上のエンコード文字列 | 判断すべき場所としてエンジンに渡す。それ自体は所見にしない |
 | 死角 | 1,000,000バイト超・バイナリのファイル、読めないファイルやディレクトリ、500文字超の行、読まなかったディレクトリ | エンジンに渡し、`summary.json`に記録する |
 
 プロンプトには場所と種類だけを渡し、一致した文字列は渡さない。信頼できない入力と明示した

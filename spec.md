@@ -242,7 +242,7 @@ identity and subject values.
 - `cost_usd` is `null` for every `--base-url` run, even if the engine reports a
   cost, and when the engine cannot account for it. With the openai engine,
   `total_tokens` counts only server-reported `usage` (0 when the server omits it).
-- `stopped` is `budget_exceeded` or `max_turns`; the claude engine can also
+- `stopped` is `budget_exceeded`, `max_turns` or `context_limit`; the claude engine can also
   report `max_budget_usd` or another SDK terminal reason. A non-null `stopped`,
   including an unknown future value, means partial output and therefore
   `status: incomplete`. The CLI and Markdown report mark these runs as
@@ -252,6 +252,14 @@ identity and subject values.
   into non-error partial output by setting a non-null `stopped` reason; the
   runner still requires schema-valid final findings before publishing it as
   `incomplete`.
+- When the openai engine stops early it asks for the final answer with the
+  same tool definitions (so a server's prompt cache still applies) and answers
+  any further tool call with a refusal, at most 2 times. A model that keeps
+  calling tools, or answers with nothing, yields no findings and
+  `status: incomplete`, never a clean `completed` run. `context_limit` is set
+  when a request reaches 85% of the model's reported `context_length` (tool
+  use then stops) or the endpoint truncates generation (`finish_reason:
+  length`); a truncated answer is never parsed.
 - `outputs` describes each published non-summary artifact with `path`, SHA-256,
   and byte count. It excludes `summary.json`, which cannot digest its own final
   bytes.
@@ -269,6 +277,8 @@ identity and subject values.
 - A published error summary uses the current run identity, `status: error`,
   `stopped: null`, `exit_code: 2`, zero counts, a non-failed local gate, null
   usage fields, an empty `outputs` object, and a human-readable `error` message.
+  It also names the `engine`; when the openai engine had sent requests, it
+  carries `duration_ms`, `total_tokens`, `provenance` and `diagnostics`.
   It is atomically committed under the same output lock and supersedes any
   partial non-summary artifacts from the failed run.
 - On an execution error, `--json` writes the published error summary object to
@@ -286,9 +296,19 @@ identity and subject values.
   distinct candidate files in the prompt, how many the model opened with
   `read_file`, lists at most 50 unread files, and says whether the one
   reminder (§6.1) was sent.
+- `diagnostics` (openai engine) is metadata only, never prompts, answers,
+  tool arguments or reasoning: turns, duration, tokens, inspections, the
+  empty-answer retry, refused final-turn tool calls, the context window and
+  threshold when the server reports one, and per request the outcome
+  (`tool_calls`, `final`, `empty_final`, `transport_error`,
+  `invalid_response`), `finish_reason`, `duration_ms`, token counts,
+  `content_chars`, `reasoning_content_chars` and the number of tool calls.
+  It lets an operator tell an endpoint fault from a model that stopped
+  answering. A response with empty content is retried once.
 - `provenance` records the engine and model (Shared connection contract), and
   `successful_inspections` counts qualifying content inspections (§5.2). Both
-  appear on completed and incomplete runs; error summaries omit them.
+  appear on completed and incomplete runs; an error summary carries
+  `provenance` only with `diagnostics`.
 
 ### 4.1 SARIF mapping
 
@@ -462,8 +482,8 @@ recorded as `skipped_directory` blind spots.
 
 | Result | Content | Handling |
 |---|---|---|
-| Finding | Bidirectional control characters U+202A–U+202E, U+2066–U+2069 (CWE-451, Trojan Source); Unicode tag characters U+E0000–U+E007F (CWE-1427) | One `high` / `high`-confidence finding per file and kind, added after parsing. The engine cannot remove it; an engine finding with the same file and CWE is replaced by it |
-| Candidate | Instruction-like text aimed at AI tools (English and Japanese), zero-width characters and U+0085/U+2028/U+2029, words that mix Latin letters with look-alike Cyrillic, Greek, Armenian or Cherokee letters (homoglyphs, CVE-2021-42694), lockfile entries resolved over plain HTTP, with credentials, or outside the default public registries (at most 5 per lockfile), agent configuration (`AGENTS.md`, `CLAUDE.md`, `.cursorrules`, MCP config, …), install hooks (`setup.py`, `.pth`, npm lifecycle scripts), CI configuration, encoded strings of 200+ characters | Passed to the engine as locations to judge; never a finding by itself |
+| Finding | Bidirectional control characters U+202A–U+202E, U+2066–U+2069 (CWE-451, Trojan Source); Unicode tag characters U+E0000–U+E007F (CWE-1427); variation selectors (U+FE00–U+FE0F, U+E0100–U+E01EF) at line start, after another selector, after ASCII other than a keycap base, or (supplementary ones) after anything but an ideograph, since one selector can encode one hidden byte (CWE-1427) | One `high` / `high`-confidence finding per file and kind, added after parsing. The engine cannot remove it; an engine finding with the same file and CWE is replaced by it |
+| Candidate | Instruction-like text aimed at AI tools (English and Japanese), zero-width and other invisible characters (U+200B–U+200F, U+2060–U+2064, U+206A–U+206F, soft hyphen, U+034F, U+061C, Hangul fillers, U+17B4/U+17B5, U+180E, U+FFF9–U+FFFB, U+1D173–U+1D17A) and U+0085/U+2028/U+2029, words that mix Latin letters with look-alike Cyrillic, Greek, Armenian or Cherokee letters (homoglyphs, CVE-2021-42694), lockfile entries resolved over plain HTTP, with credentials, or outside the default public registries (at most 5 per lockfile), agent configuration (`AGENTS.md`, `CLAUDE.md`, `.cursorrules`, MCP config, …), install hooks (`setup.py`, `.pth`, npm lifecycle scripts), CI configuration, encoded strings of 200+ characters | Passed to the engine as locations to judge; never a finding by itself |
 | Blind spot | Files over 1,000,000 bytes, unreadable files or directories, binary files, lines over 500 characters, skipped directories | Passed to the engine and recorded in `summary.json` |
 
 The prompt carries locations and kinds only, never matched text, inside a
