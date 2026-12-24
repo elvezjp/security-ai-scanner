@@ -99,6 +99,8 @@ def to_sarif(
                     "severity": finding.severity,
                     "confidence": finding.confidence,
                     "title": finding.title,
+                    **({"evidence_verified": finding.evidence_verified}
+                       if finding.evidence_verified is not None else {}),
                 },
             }
         )

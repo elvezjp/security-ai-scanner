@@ -26,6 +26,7 @@
       "end_line": 12,
       "cwe": "CWE-79",
       "evidence": "def example():",
+      "evidence_verified": true,
       "id": "SAIS-0001"
     }
   ]

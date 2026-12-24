@@ -72,6 +72,9 @@ class Finding:
     end_line: int | None = None
     cwe: str | None = None
     evidence: str | None = None
+    #: Set by the deterministic post-pass (verify.py): True when the excerpt
+    #: was found in the cited file, False when it could not be confirmed.
+    evidence_verified: bool | None = None
     id: str = field(default="")
 
     def to_dict(self) -> dict[str, Any]:

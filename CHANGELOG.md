@@ -11,6 +11,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **Evidence verification** (`verify.py`, #55): every model finding is checked
+  against the scan root after parsing. A finding on a file that does not exist
+  is discarded; a quote found at other lines corrects the location; a quote
+  that cannot be found keeps the finding and marks it `evidence_verified:
+  false`. Counts by reason are in `summary.json` under `verification`
+- The openai engine records which prepass candidate files the model opened
+  and asks once for the unread ones before accepting a final answer
+  (`candidate_coverage` in `summary.json`)
+- Prompt data blocks (`--context`, prepass facts) use tags with a random
+  per-run suffix, so a forged closing tag inside the data cannot end the block
+- The openai engine's tools no longer read `.git` (credentialed remote URLs)
+- Line numbers count only LF, CRLF and CR as line breaks, as Git does. Form
+  feed, U+0085, U+2028 and U+2029 previously shifted later line numbers
+- New prepass candidates: words mixing Latin with look-alike letters
+  (homoglyphs), U+0085/U+2028/U+2029, and lockfile entries resolved over HTTP,
+  with credentials, or outside the default registries
+
+### Added
+
+- `--reasoning-effort`, `SAIS_REASONING_EFFORT` and the profile field
+  `reasoning_effort` for the openai engine (#66)
+
 - Unknown finding severity or confidence now fails the run (exit 2) instead of
   being rounded to `info` / `medium`. On the text-parsing path used with
   `--base-url` (local LLMs), a model that wrote a severity such as "重大" or

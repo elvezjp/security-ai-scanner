@@ -199,6 +199,15 @@ def build_parser() -> argparse.ArgumentParser:
     for command in (scan, mcp):
         command.add_argument("--profile", help="Machine connection profile (or SAIS_PROFILE)")
         command.add_argument("--auth-token-file", type=Path, help="Private credential file (or SAIS_AUTH_TOKEN_FILE)")
+        command.add_argument(
+            "--reasoning-effort",
+            help=(
+                "Reasoning effort sent to an --engine openai server as "
+                "reasoning_effort, passed through as given (for example low, "
+                "high, none or 1; or set SAIS_REASONING_EFFORT). Not sent "
+                "when unset"
+            ),
+        )
     mcp.add_argument("--engine", choices=("claude", "openai"))
     mcp.add_argument("--base-url")
     mcp.add_argument("--model")
@@ -212,7 +221,7 @@ def _connection_from_args(args, target=None):
     return load_connection_settings(
         prefix="SAIS", target=target, profile=args.profile, engine=args.engine,
         base_url=args.base_url, model=args.model, auth_token=args.auth_token,
-        auth_token_file=args.auth_token_file,
+        auth_token_file=args.auth_token_file, reasoning_effort=args.reasoning_effort,
     )
 
 

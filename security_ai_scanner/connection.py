@@ -65,6 +65,8 @@ class ConnectionSettings:
     model: str | None = None
     auth_token: str | None = field(default=None, repr=False)
     auth_token_file: Path | None = field(default=None, repr=False)
+    #: Passed through as ``reasoning_effort`` by the openai engine; None sends nothing.
+    reasoning_effort: str | None = None
     source_file: Path | None = field(default=None, repr=False)
     _aliases: tuple[Path, ...] = field(default=(), repr=False)
 
@@ -77,7 +79,20 @@ class ConnectionSettings:
         if self.auth_token_file is not None:
             outside_target(self.auth_token_file, target, credential=True)
         return {name: getattr(self, name) for name in
-                ("engine", "base_url", "model", "auth_token", "auth_token_file")}
+                ("engine", "base_url", "model", "auth_token", "auth_token_file",
+                 "reasoning_effort")}
+
+
+def validate_reasoning_effort(engine, reasoning_effort):
+    """Accept any short printable token; servers disagree on the vocabulary."""
+    if reasoning_effort is None:
+        return
+    if (not isinstance(reasoning_effort, str) or not reasoning_effort.strip()
+            or len(reasoning_effort) > 64
+            or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in reasoning_effort)):
+        raise ValueError("reasoning_effort must be a short non-empty token such as low or 1")
+    if engine != "openai":
+        raise ValueError("reasoning_effort requires the openai engine")
 
 
 def validate_connection(engine, base_url, model, auth_token, auth_token_file):
@@ -107,6 +122,7 @@ def load_connection_settings(*, prefix: str, target: Path | None = None,
                              engine: str | None = None, base_url: str | None = None,
                              model: str | None = None, auth_token: str | None = None,
                              auth_token_file: Path | str | None = None,
+                             reasoning_effort: str | None = None,
                              environ: Mapping[str, str] | None = None) -> ConnectionSettings:
     """Opt in to CLI > environment > selected machine profile resolution.
 
@@ -137,12 +153,13 @@ def load_connection_settings(*, prefix: str, target: Path | None = None,
         if not isinstance(profiles, dict) or not isinstance(profiles.get(selected), dict):
             raise ValueError("Selected connection profile does not exist")
         values = profiles[selected]
-        allowed = {"engine", "base_url", "model", "auth_token_file"}
+        allowed = {"engine", "base_url", "model", "auth_token_file", "reasoning_effort"}
         if set(values) - allowed or any(not isinstance(v, str) or not v for v in values.values()):
             raise ValueError("Connection profile has unsupported fields or invalid values")
 
     resolved = {}
-    for key, explicit in (("engine", engine), ("base_url", base_url), ("model", model)):
+    for key, explicit in (("engine", engine), ("base_url", base_url), ("model", model),
+                          ("reasoning_effort", reasoning_effort)):
         resolved[key] = explicit if explicit is not None else env.get(prefix + "_" + key.upper()) or values.get(key)
     resolved["engine"] = resolved["engine"] or ("claude" if prefix == "SAIS" else "openai")
     token, token_file = auth_token, auth_token_file
@@ -155,7 +172,10 @@ def load_connection_settings(*, prefix: str, target: Path | None = None,
             relative_to = source.parent if source is not None else Path.cwd()
     if resolved["engine"] not in {"openai", "claude"}:
         raise ValueError("Unknown connection engine")
+    effort = resolved.pop("reasoning_effort")
     validate_connection(**resolved, auth_token=token, auth_token_file=token_file)
+    validate_reasoning_effort(resolved["engine"], effort)
+    resolved["reasoning_effort"] = effort
     if token_file is not None:
         path = _absolute_path(Path(token_file), relative_to)
         token_file = outside_target(path, target, credential=True)

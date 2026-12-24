@@ -43,7 +43,8 @@ def clean_results():
 def repo(tmp_path):
     target = tmp_path / "repo"
     target.mkdir()
-    (target / "app.py").write_text("x = 1\n")
+    (target / "app.py").write_text("x = 1\n" * 5)
+    (target / "log.py").write_text("y = 2\n" * 10)
     return target
 
 

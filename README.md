@@ -246,6 +246,13 @@ default would record a wrong model name in the scan outputs. When the
 model is missing, the error lists what the server actually offers
 (via `GET /v1/models`).
 
+`--reasoning-effort VALUE` (or `SAIS_REASONING_EFFORT`, or
+`reasoning_effort` in a connection profile) sends `reasoning_effort` in every
+request, unchanged, for servers that support it (for example `low` or `1`).
+Thinking models that stop while still reasoning, with empty content, usually
+recover at a lower level. Nothing is sent when it is unset, and the value is
+recorded in `provenance`.
+
 `--max-tokens N` sets a total-token budget for the scan. When the
 budget is reached the engine stops calling tools, collects the findings
 it has, and marks `summary.json` with `"stopped": "budget_exceeded"`.
@@ -400,6 +407,7 @@ See [CONTRIBUTING.md](https://github.com/elvezjp/security-ai-scanner/blob/main/C
 | `--fail-on` | `high` | CI gate threshold (`critical`/`high`/`medium`/`low`/`info`/`none`) |
 | `--format` | All | Additional derived output, repeatable (`json`/`sarif`/`markdown`); native JSON is always written |
 | `--max-turns` | `100` | Maximum agent turns |
+| `--reasoning-effort` | Not sent | `reasoning_effort` for the openai engine, passed through unchanged (or `SAIS_REASONING_EFFORT` env var) |
 | `--max-tokens` | No cap | Total-token budget for the scan (openai engine); stops early with partial findings |
 | `-v`, `--verbose` | false | Stream agent progress to stderr |
 | `--json` | false | Print the machine-readable summary to stdout (for agents and scripts) |

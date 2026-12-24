@@ -57,7 +57,10 @@ Work in three phases and keep a private ledger of candidate issues.
   strong indication but part of the flow is outside the repo; low =
   plausible but unverified.
 - `cwe`: use the closest CWE identifier, e.g. "CWE-89".
-- `evidence`: quote the minimal relevant code snippet.
+- `evidence`: copy the minimal relevant code as an exact, contiguous
+  excerpt of the cited lines. Do not add comments, line numbers, or `...`
+  elisions; explanations belong in `description`. The scanner checks every
+  excerpt against the file after you answer.
 - `recommendation`: give a concrete, actionable fix, not generic advice.
 - Write `title`, `description`, `recommendation`, and `summary` in
   {language}.

@@ -36,6 +36,7 @@ _LABELS = {
         "confidence": "Confidence",
         "cwe": "CWE",
         "evidence": "Evidence",
+        "unverified": "Evidence check: the excerpt was not found in the cited file",
         "recommendation": "Recommendation",
     },
     "ja": {
@@ -56,6 +57,7 @@ _LABELS = {
         "confidence": "確度",
         "cwe": "CWE",
         "evidence": "該当箇所",
+        "unverified": "根拠の確認: 引用が指定ファイル内に見つかりませんでした",
         "recommendation": "推奨対応",
     },
 }
@@ -185,6 +187,8 @@ def render_markdown(
         lines.append("")
         lines.append(f"- {labels['location']}: {_location(finding)}")
         lines.append(f"- {labels['confidence']}: {finding.confidence}")
+        if finding.evidence_verified is False:
+            lines.append(f"- {labels['unverified']}")
         if finding.cwe:
             lines.append(f"- {labels['cwe']}: {_inline(finding.cwe)}")
         lines.append("")

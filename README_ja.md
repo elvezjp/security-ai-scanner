@@ -234,6 +234,12 @@ sais scan ./repo \
 スキャン出力に誤ったモデル名が記録されてしまうためです。未指定エラー時は
 `GET /v1/models` からサーバーが実際に提供するモデル名を候補として表示します。
 
+`--reasoning-effort 値`（環境変数 `SAIS_REASONING_EFFORT`、接続プロファイルの
+`reasoning_effort` でも可）を指定すると、対応するサーバーへのすべての要求に
+`reasoning_effort` をそのまま送ります（例: `low`、`1`）。考えている途中で内容が空のまま
+止まる思考型モデルは、低いレベルで直ることが多いです。未指定なら送らず、値は
+`provenance` に記録します。
+
 `--max-tokens N` でスキャン全体のトークン予算を設定できます。予算に達すると
 ツール呼び出しを止め、それまでの所見を保持したまま `summary.json` に
 `"stopped": "budget_exceeded"` を記録します。予算停止で所見ゼロの場合も
@@ -389,6 +395,7 @@ uv sync
 | `--fail-on` | `high` | CI ゲートのしきい値（`critical`/`high`/`medium`/`low`/`info`/`none`） |
 | `--format` | 全形式 | 追加の派生成果物。繰り返し指定可（`json`/`sarif`/`markdown`）。native JSONは常に出力 |
 | `--max-turns` | `100` | エージェントの最大ターン数 |
+| `--reasoning-effort` | 送らない | openai エンジンの `reasoning_effort`。値はそのまま送る（環境変数 `SAIS_REASONING_EFFORT` でも可） |
 | `--max-tokens` | 上限なし | スキャン全体のトークン予算（openai エンジン）。到達時は部分所見を保持して早期終了 |
 | `-v`, `--verbose` | false | エージェントの進行状況を stderr に表示 |
 | `--json` | false | 機械可読サマリを stdout に出力（エージェント・スクリプト向け） |

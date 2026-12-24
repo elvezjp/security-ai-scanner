@@ -486,3 +486,90 @@ def test_grep_does_not_count_output_files_as_source(tmp_path, monkeypatch, in_pl
     result = scan()
     assert result.summary["successful_inspections"] == 1
     assert result.summary["prepass"]["files_scanned"] == 1
+
+
+class TestReasoningEffort:
+    def test_effort_is_sent_and_recorded(self, tmp_path, monkeypatch):
+        (tmp_path / "app.py").write_text("x = 1\n", "utf-8")
+        transport = _FakeTransport([
+            _response(tool_calls=[_tool_call("c1", "read_file", {"path": "app.py"})]),
+            _response(content=FINAL_FENCED),
+        ])
+        result = _run(_request(tmp_path, reasoning_effort="1"), transport, monkeypatch)
+        assert all(r["payload"]["reasoning_effort"] == "1" for r in transport.requests)
+        assert result.model_provenance["reasoning_effort"] == "1"
+
+    def test_no_effort_keeps_request_unchanged(self, tmp_path, monkeypatch):
+        (tmp_path / "app.py").write_text("x = 1\n", "utf-8")
+        transport = _FakeTransport([
+            _response(tool_calls=[_tool_call("c1", "read_file", {"path": "app.py"})]),
+            _response(content=FINAL_FENCED),
+        ])
+        result = _run(_request(tmp_path), transport, monkeypatch)
+        assert all("reasoning_effort" not in r["payload"] for r in transport.requests)
+        assert "reasoning_effort" not in result.model_provenance
+
+
+class TestRepositoryMetadata:
+    def test_git_directory_is_not_readable(self, tmp_path):
+        (tmp_path / ".git").mkdir()
+        (tmp_path / ".git" / "config").write_text("url = https://user:token@example.invalid/r\n")
+        (tmp_path / "sub").mkdir()
+        tools = ReadOnlyTools(tmp_path)
+        for path in (".git/config", "sub/../.git/config", "./.git/config"):
+            assert "repository metadata" in tools.call("read_file", {"path": path})
+        assert "repository metadata" in tools.call("grep", {"pattern": "token", "path": ".git"})
+        assert tools.call("grep", {"pattern": "token"}) == "no matches"
+        assert tools.successful_inspections == 0
+
+
+class TestCandidateReminder:
+    def test_unread_candidate_triggers_one_reminder(self, tmp_path, monkeypatch):
+        (tmp_path / "app.py").write_text("x = 1\n", "utf-8")
+        (tmp_path / "AGENTS.md").write_text("rules\n", "utf-8")
+        transport = _FakeTransport([
+            _response(tool_calls=[_tool_call("c1", "read_file", {"path": "app.py"})]),
+            _response(content=FINAL_FENCED),
+            _response(tool_calls=[_tool_call("c2", "read_file", {"path": "AGENTS.md"})]),
+            _response(content=FINAL_FENCED),
+        ])
+        result = _run(
+            _request(tmp_path, required_files=("AGENTS.md",)), transport, monkeypatch
+        )
+        reminders = [
+            m for m in transport.requests[-1]["payload"]["messages"]
+            if m["role"] == "user" and '["AGENTS.md"]' in m["content"]
+        ]
+        assert len(reminders) == 1
+        assert result.candidate_coverage == {
+            "files": 1, "read": 1, "unread": 0, "unread_files": [],
+            "unread_files_truncated": False, "reminded": True,
+        }
+
+    def test_reminder_is_sent_only_once(self, tmp_path, monkeypatch):
+        (tmp_path / "app.py").write_text("x = 1\n", "utf-8")
+        transport = _FakeTransport([
+            _response(tool_calls=[_tool_call("c1", "read_file", {"path": "app.py"})]),
+            _response(content=FINAL_FENCED),
+            _response(content=FINAL_FENCED),
+        ])
+        result = _run(
+            _request(tmp_path, required_files=("ci.yml",)), transport, monkeypatch
+        )
+        assert len(transport.requests) == 3
+        assert result.candidate_coverage["unread_files"] == ["ci.yml"]
+        assert result.text == FINAL_FENCED
+
+    def test_no_candidates_means_no_coverage_record(self, tmp_path, monkeypatch):
+        (tmp_path / "app.py").write_text("x = 1\n", "utf-8")
+        transport = _FakeTransport([
+            _response(tool_calls=[_tool_call("c1", "read_file", {"path": "app.py"})]),
+            _response(content=FINAL_FENCED),
+        ])
+        assert _run(_request(tmp_path), transport, monkeypatch).candidate_coverage is None
+
+
+def test_read_file_numbers_lines_like_git(tmp_path):
+    (tmp_path / "f.py").write_text("a\n\x0c\nb\u2028c\nd\n")
+    shown = ReadOnlyTools(tmp_path).call("read_file", {"path": "f.py"})
+    assert shown.splitlines()[-1] == "4\td"

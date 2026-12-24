@@ -39,6 +39,12 @@ class ScanRequest:
     secret_values: tuple[str, ...] = field(default=(), repr=False)
     #: Resolved scanner artifacts under the target cannot prove source inspection.
     excluded_paths: tuple[Path, ...] = ()
+    #: Passed through unvalidated as ``reasoning_effort`` (openai engine only).
+    reasoning_effort: str | None = None
+    #: Repository-relative files the deterministic prepass flagged. Engines
+    #: that can observe reads ask the model to open any it skipped before
+    #: accepting a final answer, and report which stayed unread.
+    required_files: tuple[str, ...] = ()
 
 
 @dataclass
@@ -62,6 +68,9 @@ class EngineResult:
     #: None is reserved for adapters that do not report this metadata.
     successful_inspections: int | None = None
     model_provenance: dict[str, Any] | None = None
+    #: Which ``required_files`` the model opened, observed by the adapter;
+    #: None when the adapter cannot observe reads.
+    candidate_coverage: dict[str, Any] | None = None
 
 
 class ScanEngine(ABC):

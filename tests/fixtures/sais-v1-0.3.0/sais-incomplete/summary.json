@@ -34,7 +34,7 @@
   "total_tokens": 100,
   "stopped": "budget_exceeded",
   "prepass": {
-    "files_scanned": 1,
+    "files_scanned": 2,
     "deterministic_findings": 0,
     "candidates": 0,
     "candidates_in_prompt": 0,
@@ -42,11 +42,19 @@
     "blind_spots_total": 0,
     "blind_spots_truncated": false
   },
+  "verification": {
+    "verified": 1,
+    "corrected": 0,
+    "unverified": 0,
+    "unverified_by_reason": {},
+    "discarded": 0,
+    "discarded_by_reason": {}
+  },
   "outputs": {
     "findings.json": {
       "path": "findings.json",
-      "sha256": "b5065737670e61a36a172b0549c758cb6b7ff80122a564ac2f334c721f2d76ab",
-      "bytes": 904
+      "sha256": "08210ef00fa88b9d0938507a3214946058d5054784b4038ce24cf84fbfd20bdd",
+      "bytes": 937
     }
   }
 }

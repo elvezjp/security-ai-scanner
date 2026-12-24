@@ -22,11 +22,13 @@ import json
 import os
 import re
 import stat
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterable
 
 from .findings import Finding
+from .lines import source_lines
 
 #: Kept equal to the openai engine's read_file limits, so blind spots
 #: describe what the model's tools cannot show.
@@ -41,7 +43,9 @@ _BINARY_SNIFF_BYTES = 8192
 
 _BIDI = re.compile("[\u202a-\u202e\u2066-\u2069]")
 _TAG = re.compile("[\U000e0000-\U000e007f]")
-_ZERO_WIDTH = re.compile("[\u200b-\u200d\u2060\ufeff]")
+#: Zero-width characters, plus separators that some tools (and Python's
+#: str.splitlines) treat as line breaks while Git and most editors do not.
+_ZERO_WIDTH = re.compile("[\u200b-\u200d\u2060\ufeff\u2028\u2029\u0085]")
 _ENCODED_BLOB = re.compile(r"[A-Za-z0-9+/]{200,}={0,2}|[0-9a-fA-F]{200,}")
 _INSTRUCTION_PATTERNS = tuple(
     re.compile(pattern, re.IGNORECASE)
@@ -79,6 +83,23 @@ _AGENT_CONFIG_DIRS = (".cursor/rules", ".claude", ".github/instructions")
 #: visible.
 _SKIPPED_DIRS = frozenset({"__pycache__", "node_modules", ".venv", "venv", ".tox"})
 _INSTALL_HOOK_SCRIPTS = ("preinstall", "install", "postinstall", "prepare")
+#: Scripts whose letters look like Latin ones (UTS #39 confusables). One word
+#: that mixes them with Latin is a classic homoglyph trick (CVE-2021-42694).
+_CONFUSABLE_SCRIPTS = ("CYRILLIC", "GREEK", "ARMENIAN", "CHEROKEE")
+_WORD = re.compile(r"\w{2,}")
+_LOCKFILE_NAMES = frozenset({
+    "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml",
+    "uv.lock", "poetry.lock", "pipfile.lock", "cargo.lock", "go.sum",
+})
+_URL = re.compile(r"(?:git\+)?(?:https?|git|ssh)://([^/\s\"'@]+@)?([^/\s\"':]+)", re.IGNORECASE)
+#: Default public registries; a lockfile entry elsewhere deserves a look
+#: (lockfile poisoning swaps the resolved URL and keeps the version).
+_DEFAULT_REGISTRIES = frozenset({
+    "registry.npmjs.org", "registry.yarnpkg.com", "pypi.org",
+    "files.pythonhosted.org", "github.com", "crates.io", "static.crates.io",
+    "index.crates.io", "proxy.golang.org",
+})
+MAX_LOCKFILE_CANDIDATES_PER_FILE = 5
 
 _TITLES = {
     "en": {
@@ -181,6 +202,12 @@ class PrepassResult:
     candidates: list[Candidate] = field(default_factory=list)
     blind_spots: list[BlindSpot] = field(default_factory=list)
     files_scanned: int = 0
+
+    def candidate_files(self) -> tuple[str, ...]:
+        """Distinct files behind the candidates that reach the prompt."""
+        return tuple(dict.fromkeys(
+            item.file for item in self.candidates[:MAX_PROMPT_CANDIDATES]
+        ))
 
     def prompt_facts(self) -> dict[str, Any]:
         candidates = self.candidates[:MAX_PROMPT_CANDIDATES]
@@ -303,7 +330,7 @@ def _install_hooks(rel: str, text: str) -> list[Candidate]:
     if not isinstance(scripts, dict):
         return []
     hooks: list[Candidate] = []
-    lines = text.splitlines()
+    lines = source_lines(text)
     for hook in _INSTALL_HOOK_SCRIPTS:
         if hook not in scripts:
             continue
@@ -313,6 +340,52 @@ def _install_hooks(rel: str, text: str) -> list[Candidate]:
         )
         hooks.append(Candidate("install_hook", rel, line, f"scripts.{hook}"))
     return hooks
+
+
+def _script(char: str) -> str | None:
+    if not char.isalpha():
+        return None
+    if char.isascii():
+        return "LATIN"
+    name = unicodedata.name(char, "")
+    for script in ("LATIN", *_CONFUSABLE_SCRIPTS):
+        if name.startswith(script):
+            return script
+    return None
+
+
+def _mixed_script(line: str) -> bool:
+    """True when one word mixes Latin with a Latin-lookalike script."""
+    if line.isascii():
+        return False
+    for word in _WORD.findall(line):
+        if word.isascii():
+            continue
+        scripts = {_script(char) for char in word} - {None}
+        if "LATIN" in scripts and len(scripts) > 1:
+            return True
+    return False
+
+
+def _lockfile_sources(rel: str, lines: list[str]) -> list[Candidate]:
+    if PurePosixPath(rel.lower()).name not in _LOCKFILE_NAMES:
+        return []
+    found: list[Candidate] = []
+    for lineno, line in enumerate(lines, 1):
+        for match in _URL.finditer(line):
+            url = match.group(0).lower()
+            host = match.group(2).lower()
+            if url.startswith("http://") or match.group(1):
+                detail = "insecure or credentialed package source"
+            elif host not in _DEFAULT_REGISTRIES:
+                detail = "package source outside the default registries"
+            else:
+                continue
+            found.append(Candidate("lockfile_source", rel, lineno, detail))
+            break
+        if len(found) >= MAX_LOCKFILE_CANDIDATES_PER_FILE:
+            break
+    return found
 
 
 def run_prepass(
@@ -348,11 +421,12 @@ def run_prepass(
         if _is_ci_config(rel):
             result.candidates.append(Candidate("ci_config", rel, None, "CI configuration"))
         result.candidates.extend(_install_hooks(rel, text))
+        result.candidates.extend(_lockfile_sources(rel, source_lines(text)))
 
         bidi: list[tuple[int, int]] = []
         tag: list[tuple[int, int]] = []
         long_line = False
-        for lineno, line in enumerate(text.splitlines(), 1):
+        for lineno, line in enumerate(source_lines(text), 1):
             if len(line) > MAX_LINE_CHARS:
                 long_line = True
             if found := _BIDI.findall(line):
@@ -361,6 +435,10 @@ def run_prepass(
                 tag.append((lineno, len(found)))
             if lineno == 1 and line.startswith("\ufeff"):
                 line = line[1:]  # a byte order mark, not hidden content
+            if _mixed_script(line):
+                result.candidates.append(
+                    Candidate("mixed_script", rel, lineno, "word mixing Latin with look-alike letters")
+                )
             if _ZERO_WIDTH.search(line):
                 result.candidates.append(
                     Candidate("zero_width", rel, lineno, "zero-width character")

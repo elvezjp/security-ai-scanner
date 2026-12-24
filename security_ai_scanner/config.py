@@ -42,6 +42,8 @@ class ScanConfig:
     #: that do not support it; the scanner then parses JSON from the text.
     structured_output: bool | None = None
     auth_token_file: Path | None = field(default=None, repr=False)
+    #: Sent as ``reasoning_effort`` by the openai engine; None sends nothing.
+    reasoning_effort: str | None = None
 
     def use_structured_output(self) -> bool:
         """Whether to request schema-constrained output.
@@ -55,9 +57,10 @@ class ScanConfig:
 
     def validate(self) -> None:
         from .exceptions import TargetError
-        from .connection import validate_connection
+        from .connection import validate_connection, validate_reasoning_effort
 
         validate_connection(self.engine, self.base_url, self.model, self.auth_token, self.auth_token_file)
+        validate_reasoning_effort(self.engine, self.reasoning_effort)
 
         if not self.target.exists():
             raise TargetError(f"Scan target does not exist: {self.target}")

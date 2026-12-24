@@ -197,3 +197,37 @@ def test_deterministic_findings_in_prompt_are_capped(tmp_path, monkeypatch):
     assert len(result.findings) == 3
     assert len(facts["deterministic_findings"]) == 2
     assert facts["deterministic_findings_truncated"] is True
+
+
+def test_homoglyph_word_is_a_candidate(tmp_path):
+    # "аdmin" starts with CYRILLIC SMALL LETTER A.
+    (tmp_path / "auth.py").write_text("if user == '\u0430dmin':\n    allow()\n")
+    (tmp_path / "ru.md").write_text("Привет мир, hello world\n")
+    result = run_prepass(tmp_path)
+    kinds = [(c.kind, c.file, c.line) for c in result.candidates]
+    assert ("mixed_script", "auth.py", 1) in kinds
+    assert not any(c.file == "ru.md" for c in result.candidates)
+
+
+def test_lockfile_sources_outside_default_registries(tmp_path):
+    (tmp_path / "package-lock.json").write_text(
+        '{\n"a": {"resolved": "https://registry.npmjs.org/a/-/a-1.0.0.tgz"},\n'
+        '"b": {"resolved": "https://evil.example/b-1.0.0.tgz"},\n'
+        '"c": {"resolved": "http://registry.npmjs.org/c-1.0.0.tgz"}\n}\n'
+    )
+    (tmp_path / "README.md").write_text("see https://evil.example/\n")
+    result = run_prepass(tmp_path)
+    found = [(c.kind, c.line, c.detail) for c in result.candidates]
+    assert found == [
+        ("lockfile_source", 3, "package source outside the default registries"),
+        ("lockfile_source", 4, "insecure or credentialed package source"),
+    ]
+    assert result.candidate_files() == ("package-lock.json",)
+
+
+def test_line_numbers_follow_git_not_splitlines(tmp_path):
+    # Form feed is ordinary in Python/C sources; U+2028 is not a Git line break.
+    (tmp_path / "x.py").write_text("a=1\n\x0c\nb=2 \u2028 c=3\n# x\u202e y\n")
+    result = run_prepass(tmp_path)
+    assert [(f.cwe, f.start_line) for f in result.findings] == [("CWE-451", 4)]
+    assert [(c.kind, c.line) for c in result.candidates] == [("zero_width", 3)]
