@@ -48,7 +48,8 @@ sais mcp --profile local
 `SAIS_CONFIG` / `CAIR_CONFIG` で変更できます。プロファイルが選択された場合だけファイルを
 読みます。項目の優先順位はCLI ＞ 環境変数 ＞ プロファイル ＞ 従来の既定値です。
 両ツールは、それぞれの接頭辞を持つ `*_ENGINE`、`*_BASE_URL`、`*_MODEL`、
-`*_AUTH_TOKEN`、`*_AUTH_TOKEN_FILE` を受け付けます。鍵の値と鍵ファイルは1つの設定として
+`*_AUTH_TOKEN`、`*_AUTH_TOKEN_FILE`、`*_REASONING_EFFORT` を受け付けます。
+`reasoning_effort` はプロファイルの項目にもでき、openai エンジンだけが送ります。鍵の値と鍵ファイルは1つの設定として
 扱い、上位の指定が下位の形式を置き換えます。同じ優先段階で両方を指定した場合はエラーです。
 `--auth-token ""` は下位の鍵を使わない明示指定です。`--auth-token VALUE` は互換性のため
 残し、プロセス一覧・シェル履歴への露出を警告します。`--auth-token-file PATH` または環境変数を
