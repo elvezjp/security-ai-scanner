@@ -13,5 +13,6 @@ def load_scan_system_prompt(language: str = "en") -> str:
     template = (
         resources.files(__package__).joinpath("security_scan.md").read_text("utf-8")
     )
-    language_name = _LANGUAGE_NAMES.get(language, language)
+    # Never place an unknown value in the system prompt.
+    language_name = _LANGUAGE_NAMES.get(language, "English")
     return template.replace("{language}", language_name)

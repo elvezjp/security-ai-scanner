@@ -139,3 +139,12 @@ class TestUntrustedContentEscaping:
         )
         md = render_markdown(output, _meta(), language="en")
         assert "\n\\## Fake heading" in md
+
+
+def test_target_with_backticks_cannot_break_out_of_code_span():
+    from security_ai_scanner.findings import ScanOutput
+    from security_ai_scanner.report import ReportMeta, render_markdown
+
+    text = render_markdown(ScanOutput(findings=[]), ReportMeta(target="/x`](http://evil)`", engine="openai"))
+    line = next(l for l in text.splitlines() if l.startswith("- Target"))
+    assert line.count("``") >= 2

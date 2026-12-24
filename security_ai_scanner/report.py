@@ -150,7 +150,7 @@ def render_markdown(
     if meta.stopped_reason is not None:
         lines.append(f"**{labels['incomplete']}** ({_code_span(meta.stopped_reason)})")
         lines.append("")
-    lines.append(f"- {labels['target']}: `{meta.target}`")
+    lines.append(f"- {labels['target']}: {_code_span(str(meta.target))}")
     lines.append(f"- {labels['engine']}: {meta.engine}")
     lines.append(f"- {labels['date']}: {timestamp.strftime('%Y-%m-%d %H:%M UTC')}")
     if output.files_reviewed is not None:

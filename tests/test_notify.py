@@ -137,3 +137,14 @@ def test_completed_and_error_notification_behavior_is_preserved(fmt, key):
     assert "gate passed" in build_payload(fmt, completed)[key]
     assert "INCOMPLETE" not in build_payload(fmt, completed)[key]
     assert "ERROR" in build_payload(fmt, None, error="engine failed", target="repo")[key]
+
+
+def test_non_http_webhook_url_is_refused(monkeypatch, capsys):
+    from security_ai_scanner import notify
+
+    def fail(*args, **kwargs):
+        raise AssertionError("must not open a non-HTTP URL")
+
+    monkeypatch.setattr(notify.urllib.request, "urlopen", fail)
+    assert notify.send_notification("file:///tmp/x", "generic", None, error="e") is False
+    assert "ValueError" in capsys.readouterr().err

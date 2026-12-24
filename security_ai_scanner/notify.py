@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any
 
@@ -96,6 +97,8 @@ def send_notification(
     Never raises: the scan result must not depend on webhook availability.
     """
     try:
+        if urllib.parse.urlsplit(url).scheme.lower() not in ("http", "https"):
+            raise ValueError("webhook URL must use http or https")
         payload = build_payload(fmt, summary, error=error, target=target)
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         request = urllib.request.Request(

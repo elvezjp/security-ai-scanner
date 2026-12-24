@@ -9,6 +9,7 @@ from pathlib import Path
 SEVERITY_ORDER = ("critical", "high", "medium", "low", "info")
 
 #: Values accepted by --fail-on. "none" disables the CI gate.
+LANGUAGE_CHOICES = ("en", "ja")
 FAIL_ON_CHOICES = SEVERITY_ORDER + ("none",)
 
 OUTPUT_FORMATS = ("json", "sarif", "markdown")
@@ -66,6 +67,12 @@ class ScanConfig:
             raise TargetError(f"Scan target does not exist: {self.target}")
         if not self.target.is_dir():
             raise TargetError(f"Scan target must be a directory: {self.target}")
+        if self.language not in LANGUAGE_CHOICES:
+            # The value is placed in the system prompt; MCP callers can pass
+            # any string, so only the supported codes are accepted.
+            raise ValueError(
+                f"language must be one of {LANGUAGE_CHOICES}, got {self.language!r}"
+            )
         if self.fail_on not in FAIL_ON_CHOICES:
             raise ValueError(
                 f"fail_on must be one of {FAIL_ON_CHOICES}, got {self.fail_on!r}"
