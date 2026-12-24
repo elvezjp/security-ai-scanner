@@ -22,7 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Prompt data blocks (`--context`, prepass facts) use tags with a random
   per-run suffix, so a forged closing tag inside the data cannot end the block
 - The openai engine's tools no longer read `.git` (credentialed remote URLs)
-- Line numbers count only LF, CRLF and CR as line breaks, as Git does. Form
+- Line numbers count only LF as a line break (CRLF is one break; a lone CR is
+  an ordinary character), as Git does. Form
   feed, U+0085, U+2028 and U+2029 previously shifted later line numbers
 - New prepass candidates: words mixing Latin with look-alike letters
   (homoglyphs), U+0085/U+2028/U+2029, and lockfile entries resolved over HTTP,

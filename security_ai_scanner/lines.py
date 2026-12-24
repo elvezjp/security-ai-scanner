@@ -11,11 +11,16 @@ from __future__ import annotations
 
 
 def source_lines(text: str) -> list[str]:
-    """Split on LF, CRLF or a lone CR, like Git; no empty last line."""
-    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    """Split on LF only, like Git and diff parsers; no empty last line.
+
+    A CR directly before the LF (CRLF) is removed from the line. A lone CR is
+    an ordinary character, as it is to Git, so line N here is line N of the
+    diff hunks parsed from ``source_lines_keepends``.
+    """
+    lines = text.split("\n")
     if lines and lines[-1] == "":
         lines.pop()
-    return lines
+    return [line[:-1] if line.endswith("\r") else line for line in lines]
 
 
 def source_lines_keepends(text: str) -> list[str]:

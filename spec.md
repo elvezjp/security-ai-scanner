@@ -146,7 +146,8 @@ run identity and subject required by the common specification.
 - The scanner rejects duplicate JSON keys, malformed or truncated JSON
   objects in fences, and extra unfenced findings beside a fenced answer.
 - After parsing, every model finding is checked against the scan root
-  (§6.2). Line numbers everywhere count LF, CRLF, or a lone CR as line breaks,
+  (§6.2). Line numbers everywhere count only LF as a line break (CRLF is one break, a
+  lone CR is an ordinary character),
   as Git does; form feed, U+0085, U+2028 and U+2029 are not line breaks.
 
 ## 4. Output specification

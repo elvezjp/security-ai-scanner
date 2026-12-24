@@ -231,3 +231,8 @@ def test_line_numbers_follow_git_not_splitlines(tmp_path):
     result = run_prepass(tmp_path)
     assert [(f.cwe, f.start_line) for f in result.findings] == [("CWE-451", 4)]
     assert [(c.kind, c.line) for c in result.candidates] == [("zero_width", 3)]
+
+
+def test_lone_cr_is_not_a_line_break(tmp_path):
+    (tmp_path / "x.py").write_text("a=1\rb=2\n# x\u202e y\n", newline="")
+    assert [f.start_line for f in run_prepass(tmp_path).findings] == [2]
