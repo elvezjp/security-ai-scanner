@@ -247,7 +247,7 @@ class ReadOnlyTools:
         if type(offset) is not int or type(limit) is not int or offset < 1 or limit < 1:
             return "error: offset and limit must be positive integers"
         limit = min(limit, MAX_READ_LINES)
-        lines = source_lines(target.read_text("utf-8", errors="replace"))
+        lines = source_lines(target.read_bytes().decode("utf-8", errors="replace"))
         window = lines[offset - 1 : offset - 1 + limit]
         if not window:
             return f"(empty range: file has {len(lines)} lines)"
@@ -303,7 +303,7 @@ class ReadOnlyTools:
             try:
                 if file.stat().st_size > MAX_FILE_BYTES:
                     continue
-                text = file.read_text("utf-8", errors="replace")
+                text = file.read_bytes().decode("utf-8", errors="replace")
             except OSError:
                 continue
             if text and not inspected:
