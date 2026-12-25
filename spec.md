@@ -262,7 +262,8 @@ identity and subject values.
   length`); a truncated answer is never parsed. Whenever the latest request
   reaches 60%, the engine clears the content of older tool results (all but the
   latest 6; the scan request and the model's own messages are kept), says so in
-  one user message, and lets the model call a tool again if needed. The 85%
+  one user message, and lets the model call a tool again if needed (at most 2
+  clearings per run). The 85%
   check uses the latest request, so a cleared conversation can continue.
   `context_window` records `budget_notice_at` (first clearing), `clearings`,
   and `cleared_tool_results`; findings are still verified against the files.

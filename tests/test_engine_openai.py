@@ -260,6 +260,17 @@ class TestLoop:
         cleared = [m["content"] == openai_engine.CLEARED_TOOL_RESULT for m in tools]
         assert cleared == [True] * 2 + [False] * 6
 
+    def test_clearings_are_bounded(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(openai_engine, "MAX_CLEARINGS", 1)
+        (tmp_path / "app.py").write_text("x = 1\n" * 60, "utf-8")
+        read = lambda i: _response(tool_calls=[_tool_call(f"c{i}", "read_file", {"path": "app.py"})],
+                                   total_tokens=700)
+        transport = _FakeTransport([*[read(i) for i in range(8)],
+                                    _response(content=FINAL_FENCED, total_tokens=750)],
+                                   models=["m"], context_length=1000)
+        result = _run(_request(tmp_path, model="auto"), transport, monkeypatch)
+        assert result.context_window["clearings"] == 1
+
     def test_below_context_threshold_continues(self, tmp_path, monkeypatch):
         (tmp_path / "app.py").write_text("x = 1\n", "utf-8")
         transport = _FakeTransport([

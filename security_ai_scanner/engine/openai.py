@@ -63,6 +63,9 @@ CONTEXT_LIMIT_RATIO = 0.85
 CONTEXT_NOTICE_RATIO = 0.6
 #: Most recent tool results kept when clearing.
 KEEP_TOOL_RESULTS = 6
+#: Clearings allowed in one run. Clearing lets a model keep reading, so it is
+#: bounded; after the last one the context limit stops tool use as before.
+MAX_CLEARINGS = 2
 CLEARED_TOOL_RESULT = "[tool result cleared to save context; call the tool again if you need it]"
 CLOSED_TOOL_MESSAGE = "Tool use is closed. Emit your final JSON output now."
 
@@ -642,7 +645,8 @@ class OpenAICompatEngine(ScanEngine):
                     break
                 window = result.context_window
                 if (window is not None and not near_context_limit()
-                        and last_request >= int(window["tokens"] * CONTEXT_NOTICE_RATIO)):
+                        and last_request >= int(window["tokens"] * CONTEXT_NOTICE_RATIO)
+                        and window.get("clearings", 0) < MAX_CLEARINGS):
                     cleared = clear_old_tool_results()
                     if cleared:
                         window.setdefault("budget_notice_at", last_request)
