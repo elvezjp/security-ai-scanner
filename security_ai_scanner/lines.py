@@ -18,9 +18,11 @@ def source_lines(text: str) -> list[str]:
     diff hunks parsed from ``source_lines_keepends``.
     """
     lines = text.split("\n")
-    if lines and lines[-1] == "":
-        lines.pop()
-    return [line[:-1] if line.endswith("\r") else line for line in lines]
+    tail = lines.pop()
+    kept = [line[:-1] if line.endswith("\r") else line for line in lines]
+    if tail:
+        kept.append(tail)  # no LF follows it, so a trailing CR is kept
+    return kept
 
 
 def source_lines_keepends(text: str) -> list[str]:

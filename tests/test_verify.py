@@ -144,3 +144,10 @@ def test_blank_lines_inside_a_quote_count_toward_its_extent(tmp_path):
                       evidence="def f():\n    sink(user_input)")
     result = verify_findings(ScanOutput(findings=[finding]), tmp_path)
     assert result.verified == 1 and result.corrected == 0
+
+
+def test_source_lines_keep_a_trailing_cr_without_lf():
+    from security_ai_scanner.lines import source_lines
+    assert source_lines("a\r\nb\rc\r") == ["a", "b\rc\r"]
+    assert source_lines("a\r\n") == ["a"]
+    assert source_lines("") == []
