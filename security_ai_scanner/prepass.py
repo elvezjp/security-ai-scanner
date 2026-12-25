@@ -34,7 +34,7 @@ from .lines import source_lines
 #: Kept equal to the openai engine's read_file limits, so blind spots
 #: describe what the model's tools cannot show.
 MAX_FILE_BYTES = 1_000_000
-MAX_LINE_CHARS = 500
+MAX_LINE_CHARS = 2000  # same as the engine's read_file cap
 #: Deterministic caps so a hostile repository cannot flood the prompt or
 #: summary. Truncation is always recorded.
 MAX_PROMPT_CANDIDATES = 200

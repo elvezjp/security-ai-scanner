@@ -39,6 +39,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stopped scan without an answer is `incomplete` with no findings (#67); at
   60% the model is told once how much of the window is used and asked to
   finish
+- `read_file` shows lines up to 2,000 characters whole (was 500) and stops
+  one result at 60,000 characters with the offset to continue from; the
+  prepass `long_line` blind spot now starts above 2,000 characters
 - `language` must be `en` or `ja` (the MCP tool passed any string into the
   system prompt); webhook URLs must be http or https and redirects are refused; the Action rejects an output directory with line breaks; the report shows the
   target path in a code span that backticks cannot close

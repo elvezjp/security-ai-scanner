@@ -540,7 +540,7 @@ class TestPrepass:
     def test_blind_spots_are_recorded_in_summary(
         self, repo, tmp_path, mock_engine
     ):
-        (repo / "min.js").write_text("a" * 600 + "\n")
+        (repo / "min.js").write_text("a" * 2100 + "\n")
         mock_engine["result"] = _structured()
         result = run_scan(_config(repo, tmp_path))
         assert result.summary["prepass"]["blind_spots"] == [

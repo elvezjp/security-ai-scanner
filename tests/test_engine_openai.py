@@ -684,3 +684,18 @@ def test_read_file_keeps_lone_cr_inside_a_line(tmp_path):
     tools = ReadOnlyTools(tmp_path)
     out = tools.call("read_file", {"path": "a.py"})
     assert "2\ty = 2" in out
+
+
+def test_prepass_and_read_file_share_the_line_cap():
+    from security_ai_scanner import prepass
+    assert prepass.MAX_LINE_CHARS == openai_engine.MAX_LINE_CHARS
+
+
+def test_read_file_output_is_capped_and_says_where_to_continue(tmp_path, monkeypatch):
+    monkeypatch.setattr(openai_engine, "MAX_READ_CHARS", 100)
+    (tmp_path / "data.json").write_text("".join(f"{'x' * 30}\n" for _ in range(10)), "utf-8")
+    tools = openai_engine.ReadOnlyTools(tmp_path)
+    out = tools.call("read_file", {"path": "data.json"})
+    lines = out.splitlines()
+    assert lines[-1] == "(truncated: 10 lines total; continue with offset=4)"
+    assert len(lines) == 4

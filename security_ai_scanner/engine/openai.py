@@ -40,7 +40,11 @@ REQUEST_TIMEOUT_SECONDS = 600
 
 #: Caps on tool output, so one tool call cannot flood the context window.
 MAX_READ_LINES = 2000
-MAX_LINE_CHARS = 500
+#: Lines up to this length are shown whole (JSON data and manifests often run
+#: a little past 500); the prepass reports longer lines as blind spots.
+MAX_LINE_CHARS = 2000
+#: One read_file result stops at this many characters and says where to go on.
+MAX_READ_CHARS = 60_000
 #: grep shows less of each matching line than read_file.
 MAX_GREP_LINE_CHARS = 200
 MAX_GLOB_RESULTS = 200
@@ -256,14 +260,19 @@ class ReadOnlyTools:
             return f"(empty range: file has {len(lines)} lines)"
         self.successful_inspections += 1
         self.read_paths.add(target.relative_to(self.root).as_posix())
-        numbered = [
-            f"{offset + i}\t{_clip_line(line)}"
-            for i, line in enumerate(window)
-        ]
-        if offset - 1 + limit < len(lines):
+        numbered: list[str] = []
+        used = 0
+        for i, line in enumerate(window):
+            entry = f"{offset + i}\t{_clip_line(line)}"
+            if numbered and used + len(entry) > MAX_READ_CHARS:
+                break
+            numbered.append(entry)
+            used += len(entry) + 1
+        shown_until = offset + len(numbered)
+        if shown_until - 1 < len(lines):
             numbered.append(
                 f"(truncated: {len(lines)} lines total; continue with "
-                f"offset={offset + limit})"
+                f"offset={shown_until})"
             )
         return "\n".join(numbered)
 
