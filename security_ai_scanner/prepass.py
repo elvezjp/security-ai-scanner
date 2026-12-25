@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import os
+from fnmatch import fnmatchcase
 import re
 import stat
 import unicodedata
@@ -265,6 +266,9 @@ class PrepassResult:
     candidates: list[Candidate] = field(default_factory=list)
     blind_spots: list[BlindSpot] = field(default_factory=list)
     files_scanned: int = 0
+    #: Caller-declared exclusion patterns and the files they matched.
+    exclude_patterns: tuple[str, ...] = ()
+    declared_excluded: list[str] = field(default_factory=list)
 
     def candidate_files(self) -> tuple[str, ...]:
         """Distinct files behind the candidates that reach the prompt."""
@@ -303,11 +307,18 @@ class PrepassResult:
             "blind_spots": [item.to_dict() for item in spots],
             "blind_spots_total": len(self.blind_spots),
             "blind_spots_truncated": len(self.blind_spots) > len(spots),
+            **({"exclusions": {"patterns": list(self.exclude_patterns),
+                               "files": len(self.declared_excluded)}}
+               if self.exclude_patterns else {}),
         }
 
 
 def _iter_files(
-    root: Path, excluded: Iterable[Path], skipped: list[BlindSpot]
+    root: Path,
+    excluded: Iterable[Path],
+    skipped: list[BlindSpot],
+    patterns: tuple[str, ...] = (),
+    declared: list[str] | None = None,
 ) -> Iterable[tuple[Path, str]]:
     excluded_paths = [path.resolve() for path in excluded]
     def unreadable(error: OSError) -> None:
@@ -333,7 +344,12 @@ def _iter_files(
             path = current / name
             if path.is_symlink() or path in excluded_paths:
                 continue  # a target inside the root is walked on its own
-            yield path, path.relative_to(root).as_posix()
+            rel = path.relative_to(root).as_posix()
+            if any(fnmatchcase(rel, pattern) for pattern in patterns):
+                if declared is not None:
+                    declared.append(rel)
+                continue
+            yield path, rel
 
 
 def _line_list(lines: list[int]) -> str:
@@ -456,11 +472,14 @@ def run_prepass(
     *,
     language: str = "en",
     excluded: Iterable[Path] = (),
+    exclude_patterns: tuple[str, ...] = (),
 ) -> PrepassResult:
     """Collect deterministic facts about the scan target."""
     root = root.resolve()
-    result = PrepassResult()
-    for path, rel in _iter_files(root, excluded, result.blind_spots):
+    result = PrepassResult(exclude_patterns=tuple(exclude_patterns))
+    for path, rel in _iter_files(
+        root, excluded, result.blind_spots, result.exclude_patterns, result.declared_excluded
+    ):
         try:
             info = path.stat()
             if not stat.S_ISREG(info.st_mode):

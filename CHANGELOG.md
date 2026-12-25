@@ -45,6 +45,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `--reasoning-effort`, `SAIS_REASONING_EFFORT` and the profile field
   `reasoning_effort` for the openai engine (#66)
+- `--exclude GLOB` (repeatable) skips generated paths in the prepass and the
+  engine's tools and records them as `prepass.exclusions`
 - `diagnostics` in `summary.json` (openai engine, metadata only): per-request
   outcome, finish reason, duration, tokens and sizes; error summaries also
   carry `engine`, `duration_ms`, `total_tokens` and `provenance`. An empty

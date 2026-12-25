@@ -287,7 +287,11 @@ identity and subject values.
 - `prepass` reports the deterministic prepass (§6.1): files read, deterministic
   findings, candidates found and how many reached the prompt, and blind spots
   (at most 200 listed, with `blind_spots_total` and `blind_spots_truncated`).
-  Error summaries omit it.
+  With `--exclude`, `prepass.exclusions` records the patterns and how many
+  files they matched; those files are neither read by the prepass nor opened by
+  the engine's tools, and are not blind spots. Patterns come only from the
+  caller, never from the scanned tree, so a gate can compare them with its own
+  policy. Error summaries omit it.
 - `verification` reports the evidence post-pass (§6.2) on completed and
   incomplete runs; error summaries omit it. Deterministic prepass findings are
   not counted there.
@@ -370,6 +374,7 @@ sais scan TARGET [options]
 | `--structured-output` | Automatic | Defaults on without `--base-url` and off with it |
 | `--max-turns` | `100` | Maximum agent turns |
 | `--reasoning-effort` | None | Sent unchanged as `reasoning_effort` in every openai request (for example `low`, `high`, `none`, or `1`); `SAIS_REASONING_EFFORT` or a profile is also accepted. Not sent when unset. Requires the openai engine; recorded in `provenance` |
+| `--exclude GLOB` | None | Do not scan matching paths (`fnmatch`, `*` also matches `/`), such as generated results; repeatable; recorded as `prepass.exclusions` |
 | `--max-tokens` | None | Whole-scan token budget, enforced by the openai engine only (ignored by claude); checked after each tool turn, so the total can overshoot; reaching it records `stopped: budget_exceeded` |
 | `-v/--verbose` | false | Stream agent text to stderr |
 | `--json` | false | Write the Section 4.2 summary to stdout |

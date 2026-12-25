@@ -39,6 +39,8 @@
 
 - openai エンジン用の `--reasoning-effort`、`SAIS_REASONING_EFFORT`、プロファイルの
   `reasoning_effort`（#66）
+- `--exclude GLOB`（繰り返し可）で、生成物などのパスをプリパスとエンジンのツールから外し、
+  `prepass.exclusions` に記録します
 - `summary.json` の `diagnostics`（openai エンジン、メタデータのみ）: リクエストごとの結果、
   finish_reason、所要時間、トークン、サイズ。error summary にも `engine`、`duration_ms`、
   `total_tokens`、`provenance` を記録します。空の回答は1回だけ再試行します（#68）

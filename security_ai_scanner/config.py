@@ -45,6 +45,9 @@ class ScanConfig:
     auth_token_file: Path | None = field(default=None, repr=False)
     #: Sent as ``reasoning_effort`` by the openai engine; None sends nothing.
     reasoning_effort: str | None = None
+    #: Caller-declared glob patterns for paths not to scan (generated output).
+    #: Only the caller supplies them; nothing in the scanned tree adds one.
+    exclude: tuple[str, ...] = ()
 
     def use_structured_output(self) -> bool:
         """Whether to request schema-constrained output.
@@ -80,6 +83,8 @@ class ScanConfig:
         unknown = set(self.formats) - set(OUTPUT_FORMATS)
         if unknown:
             raise ValueError(f"Unknown output formats: {sorted(unknown)}")
+        if any(not isinstance(p, str) or not p.strip() or "\n" in p for p in self.exclude):
+            raise ValueError("exclude patterns must be non-empty single-line strings")
         if self.max_turns < 1:
             raise ValueError("max_turns must be >= 1")
         if self.max_total_tokens is not None and self.max_total_tokens < 1:

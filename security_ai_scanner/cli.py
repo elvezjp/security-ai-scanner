@@ -153,6 +153,16 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     scan.add_argument(
+        "--exclude",
+        action="append",
+        default=[],
+        metavar="GLOB",
+        help=(
+            "Do not scan paths matching this pattern (fnmatch; * also matches /), "
+            "such as generated results. Repeatable; recorded in summary.json"
+        ),
+    )
+    scan.add_argument(
         "-v",
         "--verbose",
         action="store_true",
@@ -238,6 +248,7 @@ def _config_from_args(args: argparse.Namespace) -> ScanConfig:
         max_total_tokens=args.max_total_tokens,
         verbose=args.verbose,
         structured_output=args.structured_output,
+        exclude=tuple(args.exclude),
     )
 
 

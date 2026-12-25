@@ -262,3 +262,15 @@ def test_legitimate_variation_sequences_are_not_flagged(tmp_path):
 def test_other_invisible_characters_are_candidates(tmp_path, char):
     (tmp_path / "a.py").write_text(f"ok\nname{char} = 1\n", "utf-8")
     assert _kinds(run_prepass(tmp_path)) == [("zero_width", "a.py", 2)]
+
+
+def test_declared_exclusions_are_skipped_and_counted(tmp_path):
+    results = tmp_path / "evaluation" / "results"
+    results.mkdir(parents=True)
+    (results / "run.sarif").write_text("x" * 20_000 + "\n", "utf-8")
+    (tmp_path / "app.py").write_text("ok = 1\n", "utf-8")
+    result = run_prepass(tmp_path, exclude_patterns=("evaluation/results/*",))
+    summary = result.summary()
+    assert summary["exclusions"] == {"patterns": ["evaluation/results/*"], "files": 1}
+    assert summary["blind_spots_total"] == 0 and result.files_scanned == 1
+    assert result.declared_excluded == ["evaluation/results/run.sarif"]

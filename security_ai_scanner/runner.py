@@ -420,7 +420,10 @@ async def run_scan_async(config: ScanConfig) -> ScanResult:
                 root,
                 language=config.language,
                 excluded=excluded_paths,
+                exclude_patterns=config.exclude,
             )
+            # Declared exclusions are closed to the model's tools as well.
+            excluded_paths += tuple(root / rel for rel in prepass.declared_excluded)
 
             token = read_auth_token(config.auth_token, config.auth_token_file, target=config.target)
             request = ScanRequest(
