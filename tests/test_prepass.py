@@ -282,3 +282,10 @@ def test_plaintext_git_lockfile_sources_are_insecure(tmp_path):
         '"b": {"resolved": "git://github.com/x/b.git"}\n}\n', "utf-8")
     details = [c.detail for c in run_prepass(tmp_path).candidates]
     assert details == ["insecure or credentialed package source"] * 2
+
+
+def test_exclude_pattern_naming_a_directory_covers_its_files(tmp_path):
+    (tmp_path / "gen" / "deep").mkdir(parents=True)
+    (tmp_path / "gen" / "deep" / "x.py").write_text("# x\u202e y\n", "utf-8")
+    result = run_prepass(tmp_path, exclude_patterns=("gen",))
+    assert result.findings == [] and result.declared_excluded == ["gen/deep/x.py"]

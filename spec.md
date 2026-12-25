@@ -380,7 +380,7 @@ sais scan TARGET [options]
 | `--structured-output` | Automatic | Defaults on without `--base-url` and off with it |
 | `--max-turns` | `100` | Maximum agent turns |
 | `--reasoning-effort` | None | Sent unchanged as `reasoning_effort` in every openai request (for example `low`, `high`, `none`, or `1`); `SAIS_REASONING_EFFORT` or a profile is also accepted. Not sent when unset. Requires the openai engine; recorded in `provenance` |
-| `--exclude GLOB` | None | Do not scan matching paths (`fnmatch`, `*` also matches `/`), such as generated results; repeatable; recorded as `prepass.exclusions` |
+| `--exclude GLOB` | None | Do not scan matching paths (`fnmatch`, `*` also matches `/`; a directory pattern covers the files under it), such as generated results; repeatable; recorded as `prepass.exclusions` |
 | `--max-tokens` | None | Whole-scan token budget, enforced by the openai engine only (ignored by claude); checked after each tool turn, so the total can overshoot; reaching it records `stopped: budget_exceeded` |
 | `-v/--verbose` | false | Stream agent text to stderr |
 | `--json` | false | Write the Section 4.2 summary to stdout |

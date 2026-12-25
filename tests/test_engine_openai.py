@@ -702,3 +702,10 @@ def test_read_file_output_is_capped_and_says_where_to_continue(tmp_path, monkeyp
     lines = out.splitlines()
     assert lines[-1] == "(truncated: 10 lines total; continue with offset=4)"
     assert len(lines) == 4
+
+
+def test_git_directory_is_refused_in_any_letter_case(tmp_path):
+    (tmp_path / ".GIT").mkdir()
+    (tmp_path / ".GIT" / "config").write_text("[remote]\nurl = https://t@x\n", "utf-8")
+    tools = openai_engine.ReadOnlyTools(tmp_path)
+    assert tools.call("read_file", {"path": ".GIT/config"}).startswith("error:")

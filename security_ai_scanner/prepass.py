@@ -332,7 +332,7 @@ def _iter_files(
         current = Path(dirpath)
         kept = []
         for name in sorted(dirnames):
-            if name == ".git" or (current / name).resolve() in excluded_paths:
+            if name.lower() == ".git" or (current / name).resolve() in excluded_paths:
                 continue
             if name in _SKIPPED_DIRS:
                 rel = (current / name).relative_to(root).as_posix()
@@ -345,7 +345,7 @@ def _iter_files(
             if path.is_symlink() or path in excluded_paths:
                 continue  # a target inside the root is walked on its own
             rel = path.relative_to(root).as_posix()
-            if any(fnmatchcase(rel, pattern) for pattern in patterns):
+            if any(_excluded_by(rel, pattern) for pattern in patterns):
                 if declared is not None:
                     declared.append(rel)
                 continue
@@ -465,6 +465,11 @@ def _lockfile_sources(rel: str, lines: list[str]) -> list[Candidate]:
         if len(found) >= MAX_LOCKFILE_CANDIDATES_PER_FILE:
             break
     return found
+
+
+def _excluded_by(rel: str, pattern: str) -> bool:
+    """A pattern matches the path, or names a directory the path is under."""
+    return fnmatchcase(rel, pattern) or fnmatchcase(rel, pattern.rstrip("/") + "/*")
 
 
 def run_prepass(

@@ -353,7 +353,7 @@ sais scan TARGET [options]        # 短縮エイリアス
 | `--structured-output` | 自動 | 構造化出力の強制切替。既定は `--base-url` 無指定時 on / 指定時 off |
 | `--max-turns` | `100` | エージェント最大ターン数 |
 | `--reasoning-effort` | なし | openai エンジンのすべての要求に`reasoning_effort`としてそのまま送る（例: `low`、`high`、`none`、`1`）。`SAIS_REASONING_EFFORT`やプロファイルでも可。未指定なら送らない。openai エンジンが必要で、`provenance`に記録する |
-| `--exclude GLOB` | なし | 一致するパス（`fnmatch`形式、`*`は`/`にも一致）をスキャンしない。生成された結果など。繰り返し可、`prepass.exclusions`に記録 |
+| `--exclude GLOB` | なし | 一致するパス（`fnmatch`形式、`*`は`/`にも一致。ディレクトリを指すパターンはその下のファイルにも一致）をスキャンしない。生成された結果など。繰り返し可、`prepass.exclusions`に記録 |
 | `--max-tokens` | なし | スキャン全体のトークン予算。到達時は部分所見で早期終了し `stopped: budget_exceeded` を記録（openai エンジンだけが強制し、claude エンジンは無視する。ツールを使う各ターンの後に確認するため、合計が予算を超えることがある） |
 | `-v/--verbose` | false | エージェントのテキストを stderr に流す |
 | `--json` | false | 人向けサマリの代わりに §4.2 のサマリ JSON を stdout に出力（エージェント・スクリプト向け） |

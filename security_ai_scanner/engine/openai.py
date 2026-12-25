@@ -184,6 +184,11 @@ def _clip_line(line: str, limit: int = MAX_LINE_CHARS) -> str:
         return line
     return f"{line[:limit]} [line truncated: {len(line) - limit} more characters]"
 
+
+def _has_git(parts: tuple[str, ...]) -> bool:
+    """True for a path inside .git, in any letter case (case-insensitive disks)."""
+    return any(part.lower() == ".git" for part in parts)
+
 class ReadOnlyTools:
     """The read-only toolset, sandboxed to one directory tree.
 
@@ -218,12 +223,12 @@ class ReadOnlyTools:
     def _resolve(self, rel: str) -> Path:
         # Repository metadata (.git/config may hold credentialed remote URLs)
         # is never source and must not reach the endpoint.
-        if ".git" in Path(rel).parts:
+        if _has_git(Path(rel).parts):
             raise ValueError("repository metadata is not available to scan tools")
         path = (self.root / rel).resolve()
         if path != self.root and self.root not in path.parents:
             raise ValueError(f"path escapes the scan root: {rel}")
-        if ".git" in path.relative_to(self.root).parts:
+        if _has_git(path.relative_to(self.root).parts):
             raise ValueError("repository metadata is not available to scan tools")
         if self._excluded(path):
             raise ValueError("path belongs to the scanner's own output")
@@ -236,7 +241,7 @@ class ReadOnlyTools:
         """True when ``path`` (already resolved) stays inside the scan root."""
         return (
             path.is_relative_to(self.root)
-            and ".git" not in path.relative_to(self.root).parts
+            and not _has_git(path.relative_to(self.root).parts)
             and not self._excluded(path)
         )
 
@@ -291,7 +296,7 @@ class ReadOnlyTools:
                 rel = path.relative_to(self.root)
             except ValueError:
                 continue
-            if ".git" in rel.parts:
+            if _has_git(rel.parts):
                 continue
             # Drop symlinks (and anything else) whose target leaves the root.
             if not self._under_root(path.resolve()):
@@ -345,7 +350,7 @@ class ReadOnlyTools:
                 yield base, base.relative_to(self.root).as_posix()
             return
         for dirpath, dirnames, filenames in os.walk(base, followlinks=False):
-            dirnames[:] = [d for d in dirnames if d != ".git"]
+            dirnames[:] = [d for d in dirnames if d.lower() != ".git"]
             for name in filenames:
                 candidate = Path(dirpath) / name
                 try:
