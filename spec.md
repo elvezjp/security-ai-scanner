@@ -259,7 +259,10 @@ identity and subject values.
   `status: incomplete`, never a clean `completed` run. `context_limit` is set
   when a request reaches 85% of the model's reported `context_length` (tool
   use then stops) or the endpoint truncates generation (`finish_reason:
-  length`); a truncated answer is never parsed.
+  length`); a truncated answer is never parsed. Once a request reaches 60%, the
+  engine adds one user message saying how much of the window is used and asking
+  for the final answer after the remaining checks; a model that then answers by
+  itself completes the scan (`context_window.budget_notice_at` records the size).
 - `outputs` describes each published non-summary artifact with `path`, SHA-256,
   and byte count. It excludes `summary.json`, which cannot digest its own final
   bytes.

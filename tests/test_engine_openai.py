@@ -244,6 +244,19 @@ class TestLoop:
                                          "largest_request_tokens": 950}
         assert "context window" in transport.requests[-1]["payload"]["messages"][-1]["content"].lower()
 
+    def test_context_budget_notice_is_sent_once(self, tmp_path, monkeypatch):
+        (tmp_path / "app.py").write_text("x = 1\n", "utf-8")
+        read = lambda i: _response(tool_calls=[_tool_call(f"c{i}", "read_file", {"path": "app.py"})],
+                                   total_tokens=700)
+        transport = _FakeTransport([read(1), read(2), _response(content=FINAL_FENCED, total_tokens=750)],
+                                   models=["m"], context_length=1000)
+        result = _run(_request(tmp_path, model="auto"), transport, monkeypatch)
+        assert result.stopped_reason is None
+        assert result.context_window["budget_notice_at"] == 700
+        notices = [m for m in transport.requests[-1]["payload"]["messages"]
+                   if m["role"] == "user" and str(m["content"]).startswith("Context budget:")]
+        assert len(notices) == 1
+
     def test_below_context_threshold_continues(self, tmp_path, monkeypatch):
         (tmp_path / "app.py").write_text("x = 1\n", "utf-8")
         transport = _FakeTransport([

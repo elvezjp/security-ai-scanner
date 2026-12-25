@@ -247,7 +247,10 @@ cli.py ──▶ runner.py ──▶ engine/ (アダプタ層) ──▶ AI バ�
   ツールを呼び続けたり何も答えなかったりしたモデルは所見0件の`status: incomplete`となり、
   クリーンな`completed`にはならない。`context_limit`は、リクエストがモデルの報告する
   `context_length`の85%に達したとき（以後ツールを使わせない）か、エンドポイントが生成を
-  打ち切ったとき（`finish_reason: length`）に記録する。打ち切られた回答は解析しない
+  打ち切ったとき（`finish_reason: length`）に記録する。打ち切られた回答は解析しない。
+  リクエストが60%に達した時点で、使用済みの割合を伝え、残りの確認を済ませて回答するよう
+  求めるユーザーメッセージを1回だけ加える。そのあとモデルが自分で回答すれば完了になる
+  （`context_window.budget_notice_at`にそのサイズを記録する）
 - `outputs`は実際に公開したsummary以外の成果物だけを含み、各要素に`path`、
   最終byte列の`sha256`、`bytes`を持つ。自己digestを格納できないため
   `summary.json`自身を含めない

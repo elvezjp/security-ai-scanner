@@ -53,6 +53,9 @@ MAX_REMINDER_FILES = 50
 FINAL_TOOL_REFUSALS = 2
 #: Fraction of the reported context window at which tool use stops.
 CONTEXT_LIMIT_RATIO = 0.85
+#: Share of the window at which the model is told, once, to wrap up. A model
+#: that answers by itself before the hard limit completes the scan.
+CONTEXT_NOTICE_RATIO = 0.6
 CLOSED_TOOL_MESSAGE = "Tool use is closed. Emit your final JSON output now."
 
 #: OpenAI function-calling schemas for the read-only toolset.
@@ -607,6 +610,19 @@ class OpenAICompatEngine(ScanEngine):
                         "with the findings you have so far."
                     )
                     break
+                window = result.context_window
+                if (window is not None and "budget_notice_at" not in window
+                        and not near_context_limit()
+                        and window["largest_request_tokens"]
+                        >= int(window["tokens"] * CONTEXT_NOTICE_RATIO)):
+                    used = window["largest_request_tokens"]
+                    window["budget_notice_at"] = used
+                    messages.append({"role": "user", "content": (
+                        f"Context budget: about {100 * used // window['tokens']}% of the "
+                        "context window is used and tool use stops at "
+                        f"{int(CONTEXT_LIMIT_RATIO * 100)}%. Make only the few remaining "
+                        "checks you need, then emit your final JSON output."
+                    )})
                 if near_context_limit():
                     result.stopped_reason = "context_limit"
                     final_text = finalize(

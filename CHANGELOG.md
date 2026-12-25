@@ -36,7 +36,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the final request keeps the same tools and refuses further tool calls (at
   most 2), a request reaching 85% of the reported context window or a
   truncated generation stops the scan as `stopped: context_limit`, and a
-  stopped scan without an answer is `incomplete` with no findings (#67)
+  stopped scan without an answer is `incomplete` with no findings (#67); at
+  60% the model is told once how much of the window is used and asked to
+  finish
 - `language` must be `en` or `ja` (the MCP tool passed any string into the
   system prompt); webhook URLs must be http or https and redirects are refused; the Action rejects an output directory with line breaks; the report shows the
   target path in a code span that backticks cannot close
