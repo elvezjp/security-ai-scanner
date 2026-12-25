@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any
 
@@ -83,6 +84,14 @@ def build_payload(
     return {"text": text}
 
 
+class _RefuseRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D102
+        raise urllib.error.HTTPError(req.full_url, code, "redirect refused", headers, fp)
+
+
+_NO_REDIRECT = urllib.request.build_opener(_RefuseRedirect)
+
+
 def send_notification(
     url: str,
     fmt: str,
@@ -96,6 +105,8 @@ def send_notification(
     Never raises: the scan result must not depend on webhook availability.
     """
     try:
+        if urllib.parse.urlsplit(url).scheme.lower() not in ("http", "https"):
+            raise ValueError("webhook URL must use http or https")
         payload = build_payload(fmt, summary, error=error, target=target)
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         request = urllib.request.Request(
@@ -104,7 +115,8 @@ def send_notification(
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        with urllib.request.urlopen(request, timeout=_TIMEOUT_SECONDS):
+        # Redirects are refused: a 3xx answer could send the summary elsewhere.
+        with _NO_REDIRECT.open(request, timeout=_TIMEOUT_SECONDS):
             pass
         return True
     except Exception as exc:  # noqa: BLE001 — deliberately broad, see docstring

@@ -92,6 +92,11 @@ def generate_case(status: str, temporary_root: Path) -> dict[str, bytes]:
     output_dir = temporary_root / f"output-{status}"
     target.mkdir()
     (target / "example.py").write_text("print('fixture')\n", encoding="utf-8")
+    # The cited location must exist: findings are verified against the target.
+    (target / "src").mkdir()
+    (target / "src" / "example.py").write_text(
+        "\n" * 9 + "def example():\n    return 1\n\n", encoding="utf-8"
+    )
     native_run = NativeRun(
         run_id=RUN_IDS[status],
         generated_at=GENERATED_AT,

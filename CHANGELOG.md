@@ -11,6 +11,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **Evidence verification** (`verify.py`, #55): every model finding is checked
+  against the scan root after parsing. A finding on a file that does not exist
+  is discarded; a quote found at other lines corrects the location; a quote
+  that cannot be found keeps the finding and marks it `evidence_verified:
+  false`. Counts by reason are in `summary.json` under `verification`
+- The openai engine records which prepass candidate files the model opened
+  and asks once for the unread ones before accepting a final answer
+  (`candidate_coverage` in `summary.json`)
+- Prompt data blocks (`--context`, prepass facts) use tags with a random
+  per-run suffix, so a forged closing tag inside the data cannot end the block
+- The openai engine's tools no longer read `.git` (credentialed remote URLs)
+- Line numbers count only LF as a line break (CRLF is one break; a lone CR is
+  an ordinary character), as Git does. Form
+  feed, U+0085, U+2028 and U+2029 previously shifted later line numbers
+- New prepass candidates: words mixing Latin with look-alike letters
+  (homoglyphs), U+0085/U+2028/U+2029, and lockfile entries resolved over HTTP,
+  with credentials, or outside the default registries
+- Variation selectors outside a legitimate variation sequence are now a `high`
+  prepass finding (CWE-1427): each can encode one invisible byte. Hangul
+  fillers, direction marks, soft hyphen, invisible math operators and other
+  invisible format characters are new candidates
+- The openai engine never turns an early stop into a crash or a clean pass:
+  the final request keeps the same tools and refuses further tool calls (at
+  most 2), a request reaching 85% of the reported context window or a
+  truncated generation stops the scan as `stopped: context_limit`, and a
+  stopped scan without an answer is `incomplete` with no findings (#67); from
+  60% of the window, older tool results are cleared (the latest 6 are kept)
+  so the scan can continue
+- `read_file` shows lines up to 2,000 characters whole (was 500) and stops
+  one result at 60,000 characters with the offset to continue from; the
+  prepass `long_line` blind spot now starts above 2,000 characters
+- `language` must be `en` or `ja` (the MCP tool passed any string into the
+  system prompt); webhook URLs must be http or https and redirects are refused; the Action rejects an output directory with line breaks; the report shows the
+  target path in a code span that backticks cannot close
 - Unknown finding severity or confidence now fails the run (exit 2) instead of
   being rounded to `info` / `medium`. On the text-parsing path used with
   `--base-url` (local LLMs), a model that wrote a severity such as "重大" or
@@ -36,6 +70,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   result under `prepass`
 - The scan prompt now covers malicious or planted code (backdoors, obfuscated
   payloads, install hooks, CI tampering) and content aimed at AI tools
+
+### Added
+
+- `--reasoning-effort`, `SAIS_REASONING_EFFORT` and the profile field
+  `reasoning_effort` for the openai engine (#66)
+- `--exclude GLOB` (repeatable) skips generated paths in the prepass and the
+  engine's tools and records them as `prepass.exclusions`
+- `diagnostics` in `summary.json` (openai engine, metadata only): per-request
+  outcome, finish reason, duration, tokens and sizes; error summaries also
+  carry `engine`, `duration_ms`, `total_tokens` and `provenance`. An empty
+  answer is retried once (#68)
 
 ### Changed
 

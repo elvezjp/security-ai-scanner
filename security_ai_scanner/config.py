@@ -9,6 +9,7 @@ from pathlib import Path
 SEVERITY_ORDER = ("critical", "high", "medium", "low", "info")
 
 #: Values accepted by --fail-on. "none" disables the CI gate.
+LANGUAGE_CHOICES = ("en", "ja")
 FAIL_ON_CHOICES = SEVERITY_ORDER + ("none",)
 
 OUTPUT_FORMATS = ("json", "sarif", "markdown")
@@ -42,6 +43,11 @@ class ScanConfig:
     #: that do not support it; the scanner then parses JSON from the text.
     structured_output: bool | None = None
     auth_token_file: Path | None = field(default=None, repr=False)
+    #: Sent as ``reasoning_effort`` by the openai engine; None sends nothing.
+    reasoning_effort: str | None = None
+    #: Caller-declared glob patterns for paths not to scan (generated output).
+    #: Only the caller supplies them; nothing in the scanned tree adds one.
+    exclude: tuple[str, ...] = ()
 
     def use_structured_output(self) -> bool:
         """Whether to request schema-constrained output.
@@ -55,14 +61,21 @@ class ScanConfig:
 
     def validate(self) -> None:
         from .exceptions import TargetError
-        from .connection import validate_connection
+        from .connection import validate_connection, validate_reasoning_effort
 
         validate_connection(self.engine, self.base_url, self.model, self.auth_token, self.auth_token_file)
+        validate_reasoning_effort(self.engine, self.reasoning_effort)
 
         if not self.target.exists():
             raise TargetError(f"Scan target does not exist: {self.target}")
         if not self.target.is_dir():
             raise TargetError(f"Scan target must be a directory: {self.target}")
+        if self.language not in LANGUAGE_CHOICES:
+            # The value is placed in the system prompt; MCP callers can pass
+            # any string, so only the supported codes are accepted.
+            raise ValueError(
+                f"language must be one of {LANGUAGE_CHOICES}, got {self.language!r}"
+            )
         if self.fail_on not in FAIL_ON_CHOICES:
             raise ValueError(
                 f"fail_on must be one of {FAIL_ON_CHOICES}, got {self.fail_on!r}"
@@ -70,6 +83,8 @@ class ScanConfig:
         unknown = set(self.formats) - set(OUTPUT_FORMATS)
         if unknown:
             raise ValueError(f"Unknown output formats: {sorted(unknown)}")
+        if any(not isinstance(p, str) or not p.strip() or "\n" in p for p in self.exclude):
+            raise ValueError("exclude patterns must be non-empty single-line strings")
         if self.max_turns < 1:
             raise ValueError("max_turns must be >= 1")
         if self.max_total_tokens is not None and self.max_total_tokens < 1:

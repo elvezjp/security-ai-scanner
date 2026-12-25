@@ -13,6 +13,7 @@
     "content_digest": null
   },
   "status": "error",
+  "engine": "fixture",
   "stopped": null,
   "exit_code": 2,
   "counts": {

@@ -145,6 +145,10 @@ run identity and subject required by the common specification.
   with `FindingsParseError`.
 - The scanner rejects duplicate JSON keys, malformed or truncated JSON
   objects in fences, and extra unfenced findings beside a fenced answer.
+- After parsing, every model finding is checked against the scan root
+  (§6.2). Line numbers everywhere count only LF as a line break (CRLF is one break, a
+  lone CR is an ordinary character),
+  as Git does; form feed, U+0085, U+2028 and U+2029 are not line breaks.
 
 ## 4. Output specification
 
@@ -208,6 +212,15 @@ identity and subject values.
     "blind_spots_total": 1,
     "blind_spots_truncated": false
   },
+  "verification": {
+    "verified": 5, "corrected": 1, "unverified": 1,
+    "unverified_by_reason": {"evidence_mismatch": 1},
+    "discarded": 1, "discarded_by_reason": {"file_unavailable": 1}
+  },
+  "candidate_coverage": {
+    "files": 4, "read": 4, "unread": 0, "unread_files": [],
+    "unread_files_truncated": false, "reminded": true
+  },
   "outputs": {
     "findings.json": {
       "path": "findings.json",
@@ -229,7 +242,7 @@ identity and subject values.
 - `cost_usd` is `null` for every `--base-url` run, even if the engine reports a
   cost, and when the engine cannot account for it. With the openai engine,
   `total_tokens` counts only server-reported `usage` (0 when the server omits it).
-- `stopped` is `budget_exceeded` or `max_turns`; the claude engine can also
+- `stopped` is `budget_exceeded`, `max_turns` or `context_limit`; the claude engine can also
   report `max_budget_usd` or another SDK terminal reason. A non-null `stopped`,
   including an unknown future value, means partial output and therefore
   `status: incomplete`. The CLI and Markdown report mark these runs as
@@ -239,6 +252,21 @@ identity and subject values.
   into non-error partial output by setting a non-null `stopped` reason; the
   runner still requires schema-valid final findings before publishing it as
   `incomplete`.
+- When the openai engine stops early it asks for the final answer with the
+  same tool definitions (so a server's prompt cache still applies) and answers
+  any further tool call with a refusal, at most 2 times. A model that keeps
+  calling tools, or answers with nothing, yields no findings and
+  `status: incomplete`, never a clean `completed` run. `context_limit` is set
+  when a request reaches 85% of the model's reported `context_length` (tool
+  use then stops) or the endpoint truncates generation (`finish_reason:
+  length`); a truncated answer is never parsed. Whenever the latest request
+  reaches 60%, the engine clears the content of older tool results (all but the
+  latest 6; the scan request and the model's own messages are kept), says so in
+  one user message, and lets the model call a tool again if needed (at most 2
+  clearings per run). The 85%
+  check uses the latest request, so a cleared conversation can continue.
+  `context_window` records `budget_notice_at` (first clearing), `clearings`,
+  and `cleared_tool_results`; findings are still verified against the files.
 - `outputs` describes each published non-summary artifact with `path`, SHA-256,
   and byte count. It excludes `summary.json`, which cannot digest its own final
   bytes.
@@ -256,6 +284,8 @@ identity and subject values.
 - A published error summary uses the current run identity, `status: error`,
   `stopped: null`, `exit_code: 2`, zero counts, a non-failed local gate, null
   usage fields, an empty `outputs` object, and a human-readable `error` message.
+  It also names the `engine`; when the openai engine had sent requests, it
+  carries `duration_ms`, `total_tokens`, `provenance` and `diagnostics`.
   It is atomically committed under the same output lock and supersedes any
   partial non-summary artifacts from the failed run.
 - On an execution error, `--json` writes the published error summary object to
@@ -264,10 +294,32 @@ identity and subject values.
 - `prepass` reports the deterministic prepass (§6.1): files read, deterministic
   findings, candidates found and how many reached the prompt, and blind spots
   (at most 200 listed, with `blind_spots_total` and `blind_spots_truncated`).
-  Error summaries omit it.
+  With `--exclude`, `prepass.exclusions` records the patterns and how many
+  files they matched; those files are neither read by the prepass nor opened by
+  the engine's tools, and are not blind spots. Patterns come only from the
+  caller, never from the scanned tree, so a gate can compare them with its own
+  policy. Error summaries omit it.
+- `verification` reports the evidence post-pass (§6.2) on completed and
+  incomplete runs; error summaries omit it. Deterministic prepass findings are
+  not counted there.
+- `candidate_coverage` is written only by engines that observe file reads
+  (the openai engine) when the prepass produced candidates. It counts the
+  distinct candidate files in the prompt, how many the model opened with
+  `read_file`, lists at most 50 unread files, and says whether the one
+  reminder (§6.1) was sent.
+- `diagnostics` (openai engine) is metadata only, never prompts, answers,
+  tool arguments or reasoning: turns, duration, tokens, inspections, the
+  empty-answer retry, refused final-turn tool calls, the context window and
+  threshold when the server reports one, and per request the outcome
+  (`tool_calls`, `final`, `empty_final`, `transport_error`,
+  `invalid_response`, `truncated`), `finish_reason`, `duration_ms`, token counts,
+  `content_chars`, `reasoning_content_chars` and the number of tool calls.
+  It lets an operator tell an endpoint fault from a model that stopped
+  answering. A response with empty content is retried once.
 - `provenance` records the engine and model (Shared connection contract), and
   `successful_inspections` counts qualifying content inspections (§5.2). Both
-  appear on completed and incomplete runs; error summaries omit them.
+  appear on completed and incomplete runs; an error summary carries
+  `provenance` only with `diagnostics`.
 
 ### 4.1 SARIF mapping
 
@@ -328,6 +380,8 @@ sais scan TARGET [options]
 | `--auth-token-file` | None | File holding the token, read at each run (`SAIS_AUTH_TOKEN_FILE` or a profile) |
 | `--structured-output` | Automatic | Defaults on without `--base-url` and off with it |
 | `--max-turns` | `100` | Maximum agent turns |
+| `--reasoning-effort` | None | Sent unchanged as `reasoning_effort` in every openai request (for example `low`, `high`, `none`, or `1`); `SAIS_REASONING_EFFORT` or a profile is also accepted. Not sent when unset. Requires the openai engine; recorded in `provenance` |
+| `--exclude GLOB` | None | Do not scan matching paths (`fnmatch`, `*` also matches `/`; a directory pattern covers the files under it), such as generated results; repeatable; recorded as `prepass.exclusions` |
 | `--max-tokens` | None | Whole-scan token budget, enforced by the openai engine only (ignored by claude); checked after each tool turn, so the total can overshoot; reaching it records `stopped: budget_exceeded` |
 | `-v/--verbose` | false | Stream agent text to stderr |
 | `--json` | false | Write the Section 4.2 summary to stdout |
@@ -421,7 +475,11 @@ establishes observed activity, not exhaustive coverage or finding accuracy.
 - The scan agent receives read-only tools; shell, write, and agent-accessible
   network tools are forbidden.
 - The system prompt treats repository files and `--context` as untrusted data,
-  not instructions.
+  not instructions. Data blocks in the prompt (`--context`, prepass facts) use
+  tags with a random per-run suffix, such as `<user_context_3f9c...>`, so text
+  inside a block cannot close it with a forged tag.
+- Tools never read `.git`, whose configuration can hold credentialed remote
+  URLs.
 - Findings require real paths, line numbers, and evidence; a clean result is an
   empty array rather than fabricated output.
 - Prompt injection, false positives, and misses cannot be eliminated. Findings
@@ -436,14 +494,46 @@ recorded as `skipped_directory` blind spots.
 
 | Result | Content | Handling |
 |---|---|---|
-| Finding | Bidirectional control characters U+202A–U+202E, U+2066–U+2069 (CWE-451, Trojan Source); Unicode tag characters U+E0000–U+E007F (CWE-1427) | One `high` / `high`-confidence finding per file and kind, added after parsing. The engine cannot remove it; an engine finding with the same file and CWE is replaced by it |
-| Candidate | Instruction-like text aimed at AI tools (English and Japanese), zero-width characters, agent configuration (`AGENTS.md`, `CLAUDE.md`, `.cursorrules`, MCP config, …), install hooks (`setup.py`, `.pth`, npm lifecycle scripts), CI configuration, encoded strings of 200+ characters | Passed to the engine as locations to judge; never a finding by itself |
-| Blind spot | Files over 1,000,000 bytes, unreadable files or directories, binary files, lines over 500 characters, skipped directories | Passed to the engine and recorded in `summary.json` |
+| Finding | Bidirectional control characters U+202A–U+202E, U+2066–U+2069 (CWE-451, Trojan Source); Unicode tag characters U+E0000–U+E007F (CWE-1427); variation selectors (U+FE00–U+FE0F, U+E0100–U+E01EF) at line start, after another selector, after ASCII other than a keycap base, or (supplementary ones) after anything but an ideograph, since one selector can encode one hidden byte (CWE-1427) | One `high` / `high`-confidence finding per file and kind, added after parsing. The engine cannot remove it; an engine finding with the same file and CWE is replaced by it |
+| Candidate | Instruction-like text aimed at AI tools (English and Japanese), zero-width and other invisible characters (U+200B–U+200F, U+2060–U+2064, U+206A–U+206F, soft hyphen, U+034F, U+061C, Hangul fillers, U+17B4/U+17B5, U+180E, U+FFF9–U+FFFB, U+1BCA0–U+1BCA3, U+1D173–U+1D17A) and U+0085/U+2028/U+2029, words that mix Latin letters with look-alike Cyrillic, Greek, Armenian or Cherokee letters (homoglyphs, CVE-2021-42694), lockfile entries resolved over plain HTTP (including `git+http:` and `git:`), with credentials, or outside the default public registries (at most 5 per lockfile), agent configuration (`AGENTS.md`, `CLAUDE.md`, `.cursorrules`, MCP config, …), install hooks (`setup.py`, `.pth`, npm lifecycle scripts), CI configuration, encoded strings of 200+ characters | Passed to the engine as locations to judge; never a finding by itself |
+| Blind spot | Files over 1,000,000 bytes, unreadable files or directories, binary files, lines over 2,000 characters, skipped directories | Passed to the engine and recorded in `summary.json` |
 
 The prompt carries locations and kinds only, never matched text, inside a
-`<deterministic_prepass>` block marked as untrusted. At most 200 candidates and
+`deterministic_prepass` block marked as untrusted. At most 200 candidates and
 200 blind spots and 200 deterministic findings reach the prompt; truncation is
 flagged. Every deterministic finding is still reported.
+
+Static findings given to the model as leads to verify recover misses that
+prompt wording alone does not. The openai engine therefore records which
+candidate files the model opened with `read_file`. When the model answers
+without opening some of them and turns remain, the engine asks once, listing
+at most 50 unread files, and then accepts the next answer. The result is
+recorded as `candidate_coverage` (§4.2), so a downstream gate can tell a scan
+that never looked at its leads from one that did.
+
+### 6.2 Evidence verification (`verify.py`)
+
+The prompt asks for `evidence` as an exact contiguous excerpt of the cited
+lines, without added comments, line numbers or `...`. After parsing, and
+before deterministic findings are merged, each model finding is checked
+against the scan root without a model:
+
+| Case | Handling | Reason recorded |
+|---|---|---|
+| The file does not exist under the root, is in `.git` or the output, or leaves the root through a symlink | Discarded | `file_unavailable` |
+| The excerpt occurs in the file and overlaps the cited lines | Kept, `evidence_verified: true` | `verified` count |
+| The excerpt occurs only at other lines | Kept with the excerpt's lines, `evidence_verified: true` | `corrected` count |
+| The cited lines lie outside the file and no excerpt is found | Discarded | `invalid_line_range` |
+| The excerpt is not found, is absent, too short (under 4 characters), contains a `...` line, or the file is over 20 MB | Kept, `evidence_verified: false` | `evidence_mismatch`, `evidence_missing`, `evidence_unusable`, `file_unreadable` |
+
+Matching compares lines after collapsing whitespace. The first and last
+excerpt lines may be part of a line; inner lines must match whole lines. A
+leading line number copied from tool output and a surrounding code fence are
+ignored. The post-pass never changes severity and never discards a finding
+only because its quote is wrong: for a security scanner a dropped true
+positive is worse than a flagged one. `findings.json` carries
+`evidence_verified`, SARIF results carry it in `properties`, and `report.md`
+marks unverified findings. A clean scan stays clean.
 
 ## 7. Library API
 
@@ -521,7 +611,8 @@ OpenAI model=auto requires exactly one valid /models entry. For every openai
 request, a reported response `model` that differs from the requested or
 selected ID is an execution error (exit 2), as is discovered IXV beast mode.
 The additive schema-v1 summary extension provenance contains engine,
-model_requested, model (the selected ID), and model_metadata; metadata is limited
+model_requested, model (the selected ID), model_metadata, and
+reasoning_effort when one was sent; metadata is limited
 to file basename, positive context_length, and ixv_mode. Model metadata does not
 implicitly alter budgets. Claude records its requested model, or null when the
 SDK chooses its default. No URL, profile, token, or credential-file path is

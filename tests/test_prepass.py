@@ -197,3 +197,103 @@ def test_deterministic_findings_in_prompt_are_capped(tmp_path, monkeypatch):
     assert len(result.findings) == 3
     assert len(facts["deterministic_findings"]) == 2
     assert facts["deterministic_findings_truncated"] is True
+
+
+def test_homoglyph_word_is_a_candidate(tmp_path):
+    # "аdmin" starts with CYRILLIC SMALL LETTER A.
+    (tmp_path / "auth.py").write_text("if user == '\u0430dmin':\n    allow()\n", "utf-8")
+    (tmp_path / "ru.md").write_text("Привет мир, hello world\n", "utf-8")
+    result = run_prepass(tmp_path)
+    kinds = [(c.kind, c.file, c.line) for c in result.candidates]
+    assert ("mixed_script", "auth.py", 1) in kinds
+    assert not any(c.file == "ru.md" for c in result.candidates)
+
+
+def test_lockfile_sources_outside_default_registries(tmp_path):
+    (tmp_path / "package-lock.json").write_text(
+        '{\n"a": {"resolved": "https://registry.npmjs.org/a/-/a-1.0.0.tgz"},\n'
+        '"b": {"resolved": "https://evil.example/b-1.0.0.tgz"},\n'
+        '"c": {"resolved": "http://registry.npmjs.org/c-1.0.0.tgz"}\n}\n'
+    )
+    (tmp_path / "README.md").write_text("see https://evil.example/\n")
+    result = run_prepass(tmp_path)
+    found = [(c.kind, c.line, c.detail) for c in result.candidates]
+    assert found == [
+        ("lockfile_source", 3, "package source outside the default registries"),
+        ("lockfile_source", 4, "insecure or credentialed package source"),
+    ]
+    assert result.candidate_files() == ("package-lock.json",)
+
+
+def test_line_numbers_follow_git_not_splitlines(tmp_path):
+    # Form feed is ordinary in Python/C sources; U+2028 is not a Git line break.
+    (tmp_path / "x.py").write_text("a=1\n\x0c\nb=2 \u2028 c=3\n# x\u202e y\n", encoding="utf-8")
+    result = run_prepass(tmp_path)
+    assert [(f.cwe, f.start_line) for f in result.findings] == [("CWE-451", 4)]
+    assert [(c.kind, c.line) for c in result.candidates] == [("zero_width", 3)]
+
+
+def test_lone_cr_is_not_a_line_break(tmp_path):
+    (tmp_path / "x.py").write_text("a=1\rb=2\n# x\u202e y\n", encoding="utf-8", newline="")
+    assert [f.start_line for f in run_prepass(tmp_path).findings] == [2]
+
+
+def test_smuggled_variation_selectors_are_findings(tmp_path):
+    payload = "".join(chr(0xE0100 + b) for b in b"eval")
+    (tmp_path / "a.js").write_text(f"const s = 'x{payload}';\nok\n", "utf-8")
+    result = run_prepass(tmp_path, language="ja")
+    [finding] = result.findings
+    assert (finding.file, finding.start_line, finding.cwe) == ("a.js", 1, "CWE-1427")
+    assert "4個" in finding.description
+
+
+def test_legitimate_variation_sequences_are_not_flagged(tmp_path):
+    # Emoji presentation, keycaps, CJK variants and Japanese name IVS.
+    text = "msg = '❤️ ☺︎ 1️⃣ #️⃣ 漢\ufe00 葛\U000e0100城'\n"
+    (tmp_path / "a.py").write_text(text, "utf-8")
+    result = run_prepass(tmp_path)
+    assert result.findings == [] and result.candidates == []
+
+
+@pytest.mark.parametrize("char", [
+    "\u3164", "\u115f", "\uffa0", "\u200e", "\u200f", "\u061c",
+    "\u2062", "\u206a", "\u180e", "\u00ad", "\u034f", "\U0001bca0",
+])
+def test_other_invisible_characters_are_candidates(tmp_path, char):
+    (tmp_path / "a.py").write_text(f"ok\nname{char} = 1\n", "utf-8")
+    assert _kinds(run_prepass(tmp_path)) == [("zero_width", "a.py", 2)]
+
+
+def test_declared_exclusions_are_skipped_and_counted(tmp_path):
+    results = tmp_path / "evaluation" / "results"
+    results.mkdir(parents=True)
+    (results / "run.sarif").write_text("x" * 20_000 + "\n", "utf-8")
+    (tmp_path / "app.py").write_text("ok = 1\n", "utf-8")
+    result = run_prepass(tmp_path, exclude_patterns=("evaluation/results/*",))
+    summary = result.summary()
+    assert summary["exclusions"] == {"patterns": ["evaluation/results/*"], "files": 1}
+    assert summary["blind_spots_total"] == 0 and result.files_scanned == 1
+    assert result.declared_excluded == ["evaluation/results/run.sarif"]
+
+
+def test_plaintext_git_lockfile_sources_are_insecure(tmp_path):
+    (tmp_path / "package-lock.json").write_text(
+        '{\n"a": {"resolved": "git+http://github.com/x/a.git"},\n'
+        '"b": {"resolved": "git://github.com/x/b.git"}\n}\n', "utf-8")
+    details = [c.detail for c in run_prepass(tmp_path).candidates]
+    assert details == ["insecure or credentialed package source"] * 2
+
+
+def test_exclude_pattern_naming_a_directory_covers_its_files(tmp_path):
+    (tmp_path / "gen" / "deep").mkdir(parents=True)
+    (tmp_path / "gen" / "deep" / "x.py").write_text("# x\u202e y\n", "utf-8")
+    result = run_prepass(tmp_path, exclude_patterns=("gen",))
+    assert result.findings == [] and result.declared_excluded == ["gen/deep/x.py"]
+
+
+def test_declared_skipped_directory_is_not_a_blind_spot(tmp_path):
+    (tmp_path / "node_modules").mkdir()
+    (tmp_path / "node_modules" / "a.js").write_text("x\n", "utf-8")
+    result = run_prepass(tmp_path, exclude_patterns=("node_modules",))
+    assert result.blind_spots == [] and result.declared_excluded == ["node_modules/"]
+    assert run_prepass(tmp_path).blind_spots[0].reason == "skipped_directory"

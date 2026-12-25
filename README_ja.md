@@ -48,7 +48,8 @@ sais mcp --profile local
 `SAIS_CONFIG` / `CAIR_CONFIG` で変更できます。プロファイルが選択された場合だけファイルを
 読みます。項目の優先順位はCLI ＞ 環境変数 ＞ プロファイル ＞ 従来の既定値です。
 両ツールは、それぞれの接頭辞を持つ `*_ENGINE`、`*_BASE_URL`、`*_MODEL`、
-`*_AUTH_TOKEN`、`*_AUTH_TOKEN_FILE` を受け付けます。鍵の値と鍵ファイルは1つの設定として
+`*_AUTH_TOKEN`、`*_AUTH_TOKEN_FILE`、`*_REASONING_EFFORT` を受け付けます。
+`reasoning_effort` はプロファイルの項目にもできます。openai エンジンでだけ有効で、ほかのエンジンで指定すると設定エラーになります。鍵の値と鍵ファイルは1つの設定として
 扱い、上位の指定が下位の形式を置き換えます。同じ優先段階で両方を指定した場合はエラーです。
 `--auth-token ""` は下位の鍵を使わない明示指定です。`--auth-token VALUE` は互換性のため
 残し、プロセス一覧・シェル履歴への露出を警告します。`--auth-token-file PATH` または環境変数を
@@ -234,6 +235,12 @@ sais scan ./repo \
 スキャン出力に誤ったモデル名が記録されてしまうためです。未指定エラー時は
 `GET /v1/models` からサーバーが実際に提供するモデル名を候補として表示します。
 
+`--reasoning-effort 値`（環境変数 `SAIS_REASONING_EFFORT`、接続プロファイルの
+`reasoning_effort` でも可）を指定すると、対応するサーバーへのすべての要求に
+`reasoning_effort` をそのまま送ります（例: `low`、`1`）。考えている途中で内容が空のまま
+止まる思考型モデルは、低いレベルで直ることが多いです。未指定なら送らず、値は
+`provenance` に記録します。
+
 `--max-tokens N` でスキャン全体のトークン予算を設定できます。予算に達すると
 ツール呼び出しを止め、それまでの所見を保持したまま `summary.json` に
 `"stopped": "budget_exceeded"` を記録します。予算停止で所見ゼロの場合も
@@ -389,6 +396,7 @@ uv sync
 | `--fail-on` | `high` | CI ゲートのしきい値（`critical`/`high`/`medium`/`low`/`info`/`none`） |
 | `--format` | 全形式 | 追加の派生成果物。繰り返し指定可（`json`/`sarif`/`markdown`）。native JSONは常に出力 |
 | `--max-turns` | `100` | エージェントの最大ターン数 |
+| `--reasoning-effort` | 送らない | openai エンジンの `reasoning_effort`。値はそのまま送る（環境変数 `SAIS_REASONING_EFFORT` でも可） |
 | `--max-tokens` | 上限なし | スキャン全体のトークン予算（openai エンジン）。到達時は部分所見を保持して早期終了 |
 | `-v`, `--verbose` | false | エージェントの進行状況を stderr に表示 |
 | `--json` | false | 機械可読サマリを stdout に出力（エージェント・スクリプト向け） |

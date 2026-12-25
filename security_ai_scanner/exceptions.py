@@ -6,6 +6,18 @@ from typing import Any
 
 
 _PUBLISHED_SUMMARY = "_sais_published_summary"
+_ENGINE_DIAGNOSTICS = "_sais_engine_diagnostics"
+
+
+def attach_engine_diagnostics(error: Exception, diagnostics: dict[str, Any]) -> None:
+    """Attach engine metadata (never content) to an error for the summary."""
+    setattr(error, _ENGINE_DIAGNOSTICS, diagnostics)
+
+
+def get_engine_diagnostics(error: BaseException) -> dict[str, Any] | None:
+    """Return engine metadata attached to an error, if any."""
+    value = getattr(error, _ENGINE_DIAGNOSTICS, None)
+    return value if isinstance(value, dict) else None
 
 
 def attach_published_summary(
@@ -31,6 +43,10 @@ class TargetError(ScannerError):
 
 class EngineError(ScannerError):
     """The AI engine failed to run or returned an error."""
+
+
+class GenerationTruncatedError(EngineError):
+    """The endpoint stopped generation at its length limit (finish_reason=length)."""
 
 
 class FindingsParseError(ScannerError):

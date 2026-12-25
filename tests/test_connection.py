@@ -27,13 +27,31 @@ def test_shared_profile_and_field_precedence(setup, prefix):
     target, config, token = setup
     env = {prefix + "_CONFIG": str(config), prefix + "_PROFILE": "local"}
     load = lambda **kw: load_connection_settings(prefix=prefix, target=target, environ=env, **kw)
-    assert load().as_kwargs(target) == dict(engine="openai", base_url="http://profile.invalid/v1", model="profile-model", auth_token=None, auth_token_file=token.resolve())
+    assert load().as_kwargs(target) == dict(engine="openai", base_url="http://profile.invalid/v1", model="profile-model", auth_token=None, auth_token_file=token.resolve(), reasoning_effort=None)
     env.update({prefix + "_ENGINE": "claude", prefix + "_BASE_URL": "http://env.invalid", prefix + "_MODEL": "env-model", prefix + "_AUTH_TOKEN": "env-key"})
     selected = load()
     assert (selected.engine, selected.base_url, selected.model, selected.auth_token_file, selected.auth_token) == ("claude", "http://env.invalid", "env-model", None, "env-key")
     selected = load(engine="openai", base_url="http://cli.invalid", model="cli-model", auth_token="")
     assert (selected.engine, selected.base_url, selected.model, selected.auth_token) == ("openai", "http://cli.invalid", "cli-model", "")
     assert "env-key" not in repr(load()) and str(token) not in repr(load())
+
+
+@pytest.mark.parametrize("prefix", ["SAIS", "CAIR"])
+def test_reasoning_effort_precedence(setup, prefix):
+    target, config, _ = setup
+    config.write_text(config.read_text() + 'reasoning_effort="high"\n')
+    env = {prefix + "_CONFIG": str(config), prefix + "_PROFILE": "local"}
+    load = lambda **kw: load_connection_settings(prefix=prefix, target=target, environ=env, **kw)
+    assert load().reasoning_effort == "high"
+    env[prefix + "_REASONING_EFFORT"] = "1"
+    assert load().reasoning_effort == "1"
+    assert load(reasoning_effort="low").as_kwargs(target)["reasoning_effort"] == "low"
+    assert load_connection_settings(prefix=prefix, environ={}, engine="openai").reasoning_effort is None
+    for bad in ("", "a b", "x" * 65, "low\n"):
+        with pytest.raises(ValueError, match="reasoning_effort"):
+            load(reasoning_effort=bad)
+    with pytest.raises(ValueError, match="requires the openai engine"):
+        load(engine="claude")
 
 
 def test_credential_forms_compete_at_the_same_level(setup):

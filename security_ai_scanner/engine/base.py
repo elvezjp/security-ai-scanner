@@ -39,6 +39,12 @@ class ScanRequest:
     secret_values: tuple[str, ...] = field(default=(), repr=False)
     #: Resolved scanner artifacts under the target cannot prove source inspection.
     excluded_paths: tuple[Path, ...] = ()
+    #: Passed through unvalidated as ``reasoning_effort`` (openai engine only).
+    reasoning_effort: str | None = None
+    #: Repository-relative files the deterministic prepass flagged. Engines
+    #: that can observe reads ask the model to open any it skipped before
+    #: accepting a final answer, and report which stayed unread.
+    required_files: tuple[str, ...] = ()
 
 
 @dataclass
@@ -62,6 +68,30 @@ class EngineResult:
     #: None is reserved for adapters that do not report this metadata.
     successful_inspections: int | None = None
     model_provenance: dict[str, Any] | None = None
+    #: Which ``required_files`` the model opened, observed by the adapter;
+    #: None when the adapter cannot observe reads.
+    candidate_coverage: dict[str, Any] | None = None
+    #: Per-request metadata (outcome, finish reason, sizes); never content.
+    response_diagnostics: list[dict[str, Any]] = field(default_factory=list)
+    empty_response_retries: int = 0
+    #: Tool calls answered with a refusal after tool use was closed.
+    final_tool_refusals: int = 0
+    #: Reported context window, the stop threshold and the largest request.
+    context_window: dict[str, Any] | None = None
+
+    def diagnostics(self) -> dict[str, Any]:
+        """Metadata only: no prompts, response text, arguments or reasoning."""
+        return {
+            "num_turns": self.num_turns,
+            "duration_ms": self.duration_ms,
+            "total_tokens": self.total_tokens,
+            "successful_inspections": self.successful_inspections,
+            "empty_response_retries": self.empty_response_retries,
+            "final_tool_refusals": self.final_tool_refusals,
+            **({"context_window": self.context_window} if self.context_window is not None else {}),
+            "responses": self.response_diagnostics,
+            "provenance": self.model_provenance,
+        }
 
 
 class ScanEngine(ABC):
