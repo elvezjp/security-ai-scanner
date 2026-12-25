@@ -301,7 +301,7 @@ identity and subject values.
   empty-answer retry, refused final-turn tool calls, the context window and
   threshold when the server reports one, and per request the outcome
   (`tool_calls`, `final`, `empty_final`, `transport_error`,
-  `invalid_response`), `finish_reason`, `duration_ms`, token counts,
+  `invalid_response`, `truncated`), `finish_reason`, `duration_ms`, token counts,
   `content_chars`, `reasoning_content_chars` and the number of tool calls.
   It lets an operator tell an endpoint fault from a model that stopped
   answering. A response with empty content is retried once.

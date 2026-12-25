@@ -77,6 +77,9 @@ runs:
         # Whitespace-split extra-args into an argument array; `read`
         # performs no command substitution or glob expansion.
         read -r -a extra_args <<< "$SAIS_EXTRA_ARGS"
+        case "$SAIS_OUTPUT_DIR" in
+          *$'\n'*|*$'\r'*) echo "output-dir must not contain line breaks" >&2; exit 2 ;;
+        esac
         set +e
         sais scan "$SAIS_TARGET" \
           -o "$SAIS_OUTPUT_DIR" \

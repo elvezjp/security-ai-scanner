@@ -84,6 +84,14 @@ def build_payload(
     return {"text": text}
 
 
+class _RefuseRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D102
+        raise urllib.error.HTTPError(req.full_url, code, "redirect refused", headers, fp)
+
+
+_NO_REDIRECT = urllib.request.build_opener(_RefuseRedirect)
+
+
 def send_notification(
     url: str,
     fmt: str,
@@ -107,7 +115,8 @@ def send_notification(
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        with urllib.request.urlopen(request, timeout=_TIMEOUT_SECONDS):
+        # Redirects are refused: a 3xx answer could send the summary elsewhere.
+        with _NO_REDIRECT.open(request, timeout=_TIMEOUT_SECONDS):
             pass
         return True
     except Exception as exc:  # noqa: BLE001 — deliberately broad, see docstring

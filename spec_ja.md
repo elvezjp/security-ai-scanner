@@ -279,7 +279,7 @@ cli.py ──▶ runner.py ──▶ engine/ (アダプタ層) ──▶ AI バ�
 - `diagnostics`（openai エンジン）はメタデータだけで、プロンプト・回答・ツール引数・推論は
   含めない。ターン数、所要時間、トークン、検査数、空回答の再試行、最終ターンで拒否した
   ツール呼び出し、サーバーが報告した場合のコンテキスト長としきい値、リクエストごとの結果
-  （`tool_calls`、`final`、`empty_final`、`transport_error`、`invalid_response`）、
+  （`tool_calls`、`final`、`empty_final`、`transport_error`、`invalid_response`、`truncated`）、
   `finish_reason`、`duration_ms`、トークン数、`content_chars`、`reasoning_content_chars`、
   ツール呼び出し数を記録する。エンドポイントの障害とモデルが答えなくなったことを
   見分けるためのもの。内容が空の応答は1回だけ再試行する

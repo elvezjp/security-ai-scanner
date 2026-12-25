@@ -484,6 +484,8 @@ class OpenAICompatEngine(ScanEngine):
                     observation[name + "_chars"] = len(value) if isinstance(value, str) else 0
                 calls = raw.get("tool_calls")
                 observation["tool_calls"] = len(calls) if isinstance(calls, list) else 0
+            if reason == "length":
+                observation["outcome"] = "truncated"
             accepted = completion_message(data, allow_tools=with_tools)
             content = accepted.get("content")
             observation["outcome"] = (

@@ -129,3 +129,9 @@ def test_line_numbers_follow_git_not_splitlines(tmp_path):
         tmp_path,
     )
     assert result.verified == 1
+
+
+def test_symlink_loop_is_an_unavailable_file(tmp_path):
+    (tmp_path / "loop").symlink_to(tmp_path / "loop")
+    from security_ai_scanner.verify import _resolve
+    assert _resolve(tmp_path.resolve(), "loop", ()) is None

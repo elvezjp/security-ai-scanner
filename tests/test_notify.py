@@ -85,7 +85,7 @@ class TestSendNotification:
             return FakeResponse()
 
         monkeypatch.setattr(
-            "security_ai_scanner.notify.urllib.request.urlopen", fake_urlopen
+            "security_ai_scanner.notify._NO_REDIRECT.open", fake_urlopen
         )
         ok = send_notification("https://hooks.example/x", "discord", SUMMARY)
         assert ok is True
@@ -100,7 +100,7 @@ class TestSendNotification:
             raise OSError("connection refused")
 
         monkeypatch.setattr(
-            "security_ai_scanner.notify.urllib.request.urlopen", fake_urlopen
+            "security_ai_scanner.notify._NO_REDIRECT.open", fake_urlopen
         )
         secret_url = "https://hooks.example/secret-token-123"
         ok = send_notification(secret_url, "generic", SUMMARY)
@@ -148,3 +148,14 @@ def test_non_http_webhook_url_is_refused(monkeypatch, capsys):
     monkeypatch.setattr(notify.urllib.request, "urlopen", fail)
     assert notify.send_notification("file:///tmp/x", "generic", None, error="e") is False
     assert "ValueError" in capsys.readouterr().err
+
+
+def test_webhook_redirect_is_refused(monkeypatch):
+    import io
+    import urllib.error
+    from security_ai_scanner import notify
+
+    handler = notify._RefuseRedirect()
+    request = notify.urllib.request.Request("https://hooks.example.test/x", data=b"{}")
+    with pytest.raises(urllib.error.HTTPError):
+        handler.redirect_request(request, io.BytesIO(), 302, "Found", {}, "https://evil.test/")

@@ -118,14 +118,20 @@ def _read_lines(path: Path) -> list[str] | None:
 
 
 def _resolve(root: Path, rel: str, excluded: tuple[Path, ...]) -> Path | None:
-    candidate = (root / rel).resolve()
+    try:
+        candidate = (root / rel).resolve()
+    except (OSError, RuntimeError, ValueError):
+        return None  # unresolvable (symlink loop, NUL in path): no such file
     if not candidate.is_relative_to(root):
         return None
     if ".git" in candidate.relative_to(root).parts:
         return None
     if any(candidate.is_relative_to(path) for path in excluded):
         return None
-    return candidate if candidate.is_file() else None
+    try:
+        return candidate if candidate.is_file() else None
+    except OSError:
+        return None
 
 
 def verify_findings(

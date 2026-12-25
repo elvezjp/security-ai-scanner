@@ -266,6 +266,7 @@ class TestLoop:
         assert result.is_error is False and result.stopped_reason == "context_limit"
         assert result.structured_output == {"findings": [], "summary": ""}
         assert [r["finish_reason"] for r in result.response_diagnostics] == ["tool_calls", "length"]
+        assert result.response_diagnostics[-1]["outcome"] == "truncated"
 
     def test_response_diagnostics_hold_metadata_only(self, tmp_path, monkeypatch):
         (tmp_path / "app.py").write_text("x = 1\n", "utf-8")
