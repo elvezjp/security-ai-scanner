@@ -145,7 +145,7 @@ def test_non_http_webhook_url_is_refused(monkeypatch, capsys):
     def fail(*args, **kwargs):
         raise AssertionError("must not open a non-HTTP URL")
 
-    monkeypatch.setattr(notify.urllib.request, "urlopen", fail)
+    monkeypatch.setattr(notify._NO_REDIRECT, "open", fail)
     assert notify.send_notification("file:///tmp/x", "generic", None, error="e") is False
     assert "ValueError" in capsys.readouterr().err
 

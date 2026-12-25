@@ -274,3 +274,11 @@ def test_declared_exclusions_are_skipped_and_counted(tmp_path):
     assert summary["exclusions"] == {"patterns": ["evaluation/results/*"], "files": 1}
     assert summary["blind_spots_total"] == 0 and result.files_scanned == 1
     assert result.declared_excluded == ["evaluation/results/run.sarif"]
+
+
+def test_plaintext_git_lockfile_sources_are_insecure(tmp_path):
+    (tmp_path / "package-lock.json").write_text(
+        '{\n"a": {"resolved": "git+http://github.com/x/a.git"},\n'
+        '"b": {"resolved": "git://github.com/x/b.git"}\n}\n', "utf-8")
+    details = [c.detail for c in run_prepass(tmp_path).candidates]
+    assert details == ["insecure or credentialed package source"] * 2

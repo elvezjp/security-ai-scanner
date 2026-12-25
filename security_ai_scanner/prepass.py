@@ -454,7 +454,7 @@ def _lockfile_sources(rel: str, lines: list[str]) -> list[Candidate]:
         for match in _URL.finditer(line):
             url = match.group(0).lower()
             host = match.group(2).lower()
-            if url.startswith("http://") or match.group(1):
+            if url.startswith(("http://", "git+http://", "git://")) or match.group(1):
                 detail = "insecure or credentialed package source"
             elif host not in _DEFAULT_REGISTRIES:
                 detail = "package source outside the default registries"

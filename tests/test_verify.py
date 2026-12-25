@@ -151,3 +151,15 @@ def test_source_lines_keep_a_trailing_cr_without_lf():
     assert source_lines("a\r\nb\rc\r") == ["a", "b\rc\r"]
     assert source_lines("a\r\n") == ["a"]
     assert source_lines("") == []
+
+
+def test_oversized_file_is_kept_unverified(tmp_path, monkeypatch):
+    import security_ai_scanner.verify as verify
+    (tmp_path / "big.py").write_text("sink(user_input)\n" * 4, "utf-8")
+    monkeypatch.setattr(verify, "MAX_VERIFY_BYTES", 10)
+    finding = Finding(title="t", severity="high", confidence="high", file="big.py",
+                      start_line=1, end_line=1, description="d", recommendation="r",
+                      evidence="sink(user_input)")
+    result = verify_findings(ScanOutput(findings=[finding]), tmp_path)
+    assert result.unverified_by_reason == {"file_unreadable": 1}
+    assert result.output.findings[0].evidence_verified is False

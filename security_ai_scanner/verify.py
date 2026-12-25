@@ -150,12 +150,15 @@ def verify_findings(
     def discard(reason: str) -> None:
         result.discarded_by_reason[reason] = result.discarded_by_reason.get(reason, 0) + 1
 
+    cache: dict[Path, list[str] | None] = {}
     for finding in output.findings:
         path = _resolve(root, finding.file, excluded)
         if path is None:
             discard("file_unavailable")
             continue
-        source = _read_lines(path)
+        if path not in cache:
+            cache[path] = _read_lines(path)  # several findings often cite one file
+        source = cache[path]
         if source is None:
             unverified(finding, "file_unreadable")
             continue
