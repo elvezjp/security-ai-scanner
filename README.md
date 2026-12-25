@@ -50,8 +50,9 @@ the configuration file with `SAIS_CONFIG` / `CAIR_CONFIG`. A profile must be
 selected to read the file. Field precedence is CLI > environment > profile >
 existing defaults. Both tools accept their own `*_ENGINE`, `*_BASE_URL`,
 `*_MODEL`, `*_AUTH_TOKEN`, `*_AUTH_TOKEN_FILE`, and `*_REASONING_EFFORT`
-variables; `reasoning_effort` is also a profile field and is sent only by the
-openai engine. Credential value
+variables; `reasoning_effort` is also a profile field. It is valid only with
+the openai engine; setting it for another engine is a configuration error.
+Credential value
 and credential file are one setting: a higher-priority value replaces the
 lower-priority file, and vice versa. Supplying both forms at the same level
 is an error. An explicit `--auth-token ""` suppresses lower-priority credentials.

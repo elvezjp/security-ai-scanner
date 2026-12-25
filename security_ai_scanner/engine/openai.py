@@ -126,6 +126,10 @@ TOOL_DEFS: list[dict[str, Any]] = [
 ]
 
 
+#: An endpoint response larger than this is refused rather than read whole.
+MAX_RESPONSE_BYTES = 32 * 1024 * 1024
+
+
 def _request_json(
     url: str, payload: dict[str, Any] | None, headers: dict[str, str]
 ) -> dict[str, Any]:
@@ -139,7 +143,10 @@ def _request_json(
         with open_endpoint(
             request, timeout=REQUEST_TIMEOUT_SECONDS
         ) as response:
-            document = decode_findings_json(response.read().decode("utf-8"))
+            body = response.read(MAX_RESPONSE_BYTES + 1)
+            if len(body) > MAX_RESPONSE_BYTES:
+                raise EngineError("Endpoint response exceeds 32 MiB")
+            document = decode_findings_json(body.decode("utf-8"))
             if not isinstance(document, dict):
                 raise ValueError("Expected a JSON object")
             return document
