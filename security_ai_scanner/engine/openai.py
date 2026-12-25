@@ -672,7 +672,8 @@ class OpenAICompatEngine(ScanEngine):
                 )
         except GenerationTruncatedError:
             # The window (or output limit) was reached: no usable answer, but
-            # the scan stopped early rather than failed.
+            # the scan stopped early rather than failed. A truncated final
+            # request after another stop also reports the window as the cause.
             result.stopped_reason = "context_limit"
             final_text = ""
         except (ScannerError, ValueError) as exc:

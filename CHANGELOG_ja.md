@@ -38,17 +38,6 @@
 - `language` は `en` か `ja` だけを受け付けます（MCP ツールでは任意の文字列がシステム
   プロンプトに入っていました）。Webhook の URL は http か https に限ってリダイレクトに従わず、Action は改行を含む出力先を拒否し、レポートの対象パスは
   バッククォートで閉じられないコードスパンで表示します
-
-### 追加
-
-- openai エンジン用の `--reasoning-effort`、`SAIS_REASONING_EFFORT`、プロファイルの
-  `reasoning_effort`（#66）
-- `--exclude GLOB`（繰り返し可）で、生成物などのパスをプリパスとエンジンのツールから外し、
-  `prepass.exclusions` に記録します
-- `summary.json` の `diagnostics`（openai エンジン、メタデータのみ）: リクエストごとの結果、
-  finish_reason、所要時間、トークン、サイズ。error summary にも `engine`、`duration_ms`、
-  `total_tokens`、`provenance` を記録します。空の回答は1回だけ再試行します（#68）
-
 - 所見の未知のseverity・confidenceを`info`・`medium`へ丸めず、runを失敗
   （終了コード2）させるよう変更。`--base-url`（ローカルLLM）で使うテキスト解析経路では、
   modelが「重大」や「severe」と出力するとcriticalの問題が`info`になりgateを通過していた
@@ -67,6 +56,16 @@
   全体を見られないファイルや行は死角としてエンジンに渡す。結果は`summary.json`の`prepass`に記録する
 - スキャンプロンプトの対象に、悪意あるコードの混入（バックドア、難読化ペイロード、
   インストールフック、CIの改ざん）とAIツール向けのコンテンツを追加
+
+### 追加
+
+- openai エンジン用の `--reasoning-effort`、`SAIS_REASONING_EFFORT`、プロファイルの
+  `reasoning_effort`（#66）
+- `--exclude GLOB`（繰り返し可）で、生成物などのパスをプリパスとエンジンのツールから外し、
+  `prepass.exclusions` に記録します
+- `summary.json` の `diagnostics`（openai エンジン、メタデータのみ）: リクエストごとの結果、
+  finish_reason、所要時間、トークン、サイズ。error summary にも `engine`、`duration_ms`、
+  `total_tokens`、`provenance` を記録します。空の回答は1回だけ再試行します（#68）
 
 ### 変更
 

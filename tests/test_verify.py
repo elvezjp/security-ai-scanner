@@ -163,3 +163,13 @@ def test_oversized_file_is_kept_unverified(tmp_path, monkeypatch):
     result = verify_findings(ScanOutput(findings=[finding]), tmp_path)
     assert result.unverified_by_reason == {"file_unreadable": 1}
     assert result.output.findings[0].evidence_verified is False
+
+
+def test_git_directory_in_any_case_is_unavailable(tmp_path):
+    (tmp_path / ".GIT").mkdir()
+    (tmp_path / ".GIT" / "config").write_text("url = https://t@x/secret-config\n", "utf-8")
+    finding = Finding(title="t", severity="high", confidence="high", file=".GIT/config",
+                      start_line=1, end_line=1, description="d", recommendation="r",
+                      evidence="url = https://t@x/secret-config")
+    result = verify_findings(ScanOutput(findings=[finding]), tmp_path)
+    assert result.discarded_by_reason == {"file_unavailable": 1}

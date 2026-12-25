@@ -45,18 +45,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `language` must be `en` or `ja` (the MCP tool passed any string into the
   system prompt); webhook URLs must be http or https and redirects are refused; the Action rejects an output directory with line breaks; the report shows the
   target path in a code span that backticks cannot close
-
-### Added
-
-- `--reasoning-effort`, `SAIS_REASONING_EFFORT` and the profile field
-  `reasoning_effort` for the openai engine (#66)
-- `--exclude GLOB` (repeatable) skips generated paths in the prepass and the
-  engine's tools and records them as `prepass.exclusions`
-- `diagnostics` in `summary.json` (openai engine, metadata only): per-request
-  outcome, finish reason, duration, tokens and sizes; error summaries also
-  carry `engine`, `duration_ms`, `total_tokens` and `provenance`. An empty
-  answer is retried once (#68)
-
 - Unknown finding severity or confidence now fails the run (exit 2) instead of
   being rounded to `info` / `medium`. On the text-parsing path used with
   `--base-url` (local LLMs), a model that wrote a severity such as "重大" or
@@ -82,6 +70,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   result under `prepass`
 - The scan prompt now covers malicious or planted code (backdoors, obfuscated
   payloads, install hooks, CI tampering) and content aimed at AI tools
+
+### Added
+
+- `--reasoning-effort`, `SAIS_REASONING_EFFORT` and the profile field
+  `reasoning_effort` for the openai engine (#66)
+- `--exclude GLOB` (repeatable) skips generated paths in the prepass and the
+  engine's tools and records them as `prepass.exclusions`
+- `diagnostics` in `summary.json` (openai engine, metadata only): per-request
+  outcome, finish reason, duration, tokens and sizes; error summaries also
+  carry `engine`, `duration_ms`, `total_tokens` and `provenance`. An empty
+  answer is retried once (#68)
 
 ### Changed
 

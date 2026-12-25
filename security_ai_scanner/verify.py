@@ -124,7 +124,7 @@ def _resolve(root: Path, rel: str, excluded: tuple[Path, ...]) -> Path | None:
         return None  # unresolvable (symlink loop, NUL in path): no such file
     if not candidate.is_relative_to(root):
         return None
-    if ".git" in candidate.relative_to(root).parts:
+    if any(part.lower() == ".git" for part in candidate.relative_to(root).parts):
         return None
     if any(candidate.is_relative_to(path) for path in excluded):
         return None
