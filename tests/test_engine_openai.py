@@ -661,7 +661,7 @@ class TestCandidateReminder:
 
 
 def test_read_file_numbers_lines_like_git(tmp_path):
-    (tmp_path / "f.py").write_text("a\n\x0c\nb\u2028c\nd\n")
+    (tmp_path / "f.py").write_text("a\n\x0c\nb\u2028c\nd\n", encoding="utf-8")
     shown = ReadOnlyTools(tmp_path).call("read_file", {"path": "f.py"})
     assert shown.splitlines()[-1] == "4\td"
 

@@ -201,8 +201,8 @@ def test_deterministic_findings_in_prompt_are_capped(tmp_path, monkeypatch):
 
 def test_homoglyph_word_is_a_candidate(tmp_path):
     # "аdmin" starts with CYRILLIC SMALL LETTER A.
-    (tmp_path / "auth.py").write_text("if user == '\u0430dmin':\n    allow()\n")
-    (tmp_path / "ru.md").write_text("Привет мир, hello world\n")
+    (tmp_path / "auth.py").write_text("if user == '\u0430dmin':\n    allow()\n", "utf-8")
+    (tmp_path / "ru.md").write_text("Привет мир, hello world\n", "utf-8")
     result = run_prepass(tmp_path)
     kinds = [(c.kind, c.file, c.line) for c in result.candidates]
     assert ("mixed_script", "auth.py", 1) in kinds
@@ -227,14 +227,14 @@ def test_lockfile_sources_outside_default_registries(tmp_path):
 
 def test_line_numbers_follow_git_not_splitlines(tmp_path):
     # Form feed is ordinary in Python/C sources; U+2028 is not a Git line break.
-    (tmp_path / "x.py").write_text("a=1\n\x0c\nb=2 \u2028 c=3\n# x\u202e y\n")
+    (tmp_path / "x.py").write_text("a=1\n\x0c\nb=2 \u2028 c=3\n# x\u202e y\n", encoding="utf-8")
     result = run_prepass(tmp_path)
     assert [(f.cwe, f.start_line) for f in result.findings] == [("CWE-451", 4)]
     assert [(c.kind, c.line) for c in result.candidates] == [("zero_width", 3)]
 
 
 def test_lone_cr_is_not_a_line_break(tmp_path):
-    (tmp_path / "x.py").write_text("a=1\rb=2\n# x\u202e y\n", newline="")
+    (tmp_path / "x.py").write_text("a=1\rb=2\n# x\u202e y\n", encoding="utf-8", newline="")
     assert [f.start_line for f in run_prepass(tmp_path).findings] == [2]
 
 

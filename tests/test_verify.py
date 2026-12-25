@@ -122,7 +122,7 @@ def test_clean_scan_stays_clean(root):
 
 
 def test_line_numbers_follow_git_not_splitlines(tmp_path):
-    (tmp_path / "f.py").write_text("a = 1\n\x0c\nb = 2\u2028c\nsink(user_input)\n")
+    (tmp_path / "f.py").write_text("a = 1\n\x0c\nb = 2\u2028c\nsink(user_input)\n", encoding="utf-8")
     result = verify_findings(
         ScanOutput(findings=[finding(file="f.py", start_line=4, end_line=None,
                                      evidence="sink(user_input)")]),
@@ -135,3 +135,12 @@ def test_symlink_loop_is_an_unavailable_file(tmp_path):
     (tmp_path / "loop").symlink_to(tmp_path / "loop")
     from security_ai_scanner.verify import _resolve
     assert _resolve(tmp_path.resolve(), "loop", ()) is None
+
+
+def test_blank_lines_inside_a_quote_count_toward_its_extent(tmp_path):
+    (tmp_path / "f.py").write_text("def f():\n\n    sink(user_input)\nok = 1\n", "utf-8")
+    finding = Finding(title="t", severity="high", confidence="high", file="f.py",
+                      start_line=3, end_line=3, description="d", recommendation="r",
+                      evidence="def f():\n    sink(user_input)")
+    result = verify_findings(ScanOutput(findings=[finding]), tmp_path)
+    assert result.verified == 1 and result.corrected == 0

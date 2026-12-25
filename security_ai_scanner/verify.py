@@ -65,7 +65,7 @@ def _normalize(line: str) -> str:
 
 def _evidence_lines(evidence: str) -> list[str] | None:
     """Normalized non-empty excerpt lines, or None when nothing is checkable."""
-    text = evidence.replace("\r\n", "\n").replace("\r", "\n").strip()
+    text = evidence.replace("\r\n", "\n").strip()  # a lone CR is not a break
     fenced = _FENCE.match(text)
     if fenced:
         text = fenced.group(1)
@@ -78,8 +78,8 @@ def _evidence_lines(evidence: str) -> list[str] | None:
     return lines
 
 
-def _matches(source: list[str], excerpt: list[str]) -> list[int]:
-    """1-based start lines where the excerpt occurs.
+def _matches(source: list[str], excerpt: list[str]) -> list[tuple[int, int]]:
+    """1-based (first, last) source lines where the excerpt occurs.
 
     The first and last excerpt lines may be partial (a quote may start or end
     mid-line); inner lines must match whole lines. Blank source lines inside
@@ -103,7 +103,7 @@ def _matches(source: list[str], excerpt: list[str]) -> list[int]:
                 continue
             break
         if index == count:
-            found.append(start + 1)
+            found.append((start + 1, position))
     return found
 
 
@@ -168,19 +168,19 @@ def verify_findings(
             else:
                 unverified(finding, "evidence_missing" if not finding.evidence else "evidence_unusable")
             continue
-        starts = _matches(source, excerpt)
-        span = len(excerpt) - 1
-        inside = [s for s in starts if s <= end and s + span >= finding.start_line]
+        spans = _matches(source, excerpt)
+        # Overlap uses the matched block's real extent, blank lines included.
+        inside = [s for s in spans if s[0] <= end and s[1] >= finding.start_line]
         if inside:
             result.verified += 1
             kept.append(replace(finding, evidence_verified=True))
-        elif starts:
-            start = min(starts, key=lambda s: abs(s - finding.start_line))
+        elif spans:
+            first, last = min(spans, key=lambda s: abs(s[0] - finding.start_line))
             result.corrected += 1
             kept.append(replace(
                 finding,
-                start_line=start,
-                end_line=start + span if span or finding.end_line is not None else None,
+                start_line=first,
+                end_line=last if last > first or finding.end_line is not None else None,
                 evidence_verified=True,
             ))
         elif not in_range:
