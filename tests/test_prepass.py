@@ -289,3 +289,11 @@ def test_exclude_pattern_naming_a_directory_covers_its_files(tmp_path):
     (tmp_path / "gen" / "deep" / "x.py").write_text("# x\u202e y\n", "utf-8")
     result = run_prepass(tmp_path, exclude_patterns=("gen",))
     assert result.findings == [] and result.declared_excluded == ["gen/deep/x.py"]
+
+
+def test_declared_skipped_directory_is_not_a_blind_spot(tmp_path):
+    (tmp_path / "node_modules").mkdir()
+    (tmp_path / "node_modules" / "a.js").write_text("x\n", "utf-8")
+    result = run_prepass(tmp_path, exclude_patterns=("node_modules",))
+    assert result.blind_spots == [] and result.declared_excluded == ["node_modules/"]
+    assert run_prepass(tmp_path).blind_spots[0].reason == "skipped_directory"

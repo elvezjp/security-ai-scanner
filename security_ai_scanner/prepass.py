@@ -336,7 +336,12 @@ def _iter_files(
                 continue
             if name in _SKIPPED_DIRS:
                 rel = (current / name).relative_to(root).as_posix()
-                skipped.append(BlindSpot(rel, "skipped_directory"))
+                if any(_excluded_by(rel, pattern) for pattern in patterns):
+                    # Declared by the caller: counted as excluded, not a blind spot.
+                    if declared is not None:
+                        declared.append(rel + "/")
+                else:
+                    skipped.append(BlindSpot(rel, "skipped_directory"))
                 continue
             kept.append(name)
         dirnames[:] = kept
