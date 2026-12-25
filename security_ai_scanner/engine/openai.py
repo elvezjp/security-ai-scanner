@@ -57,9 +57,13 @@ MAX_REMINDER_FILES = 50
 FINAL_TOOL_REFUSALS = 2
 #: Fraction of the reported context window at which tool use stops.
 CONTEXT_LIMIT_RATIO = 0.85
-#: Share of the window at which the model is told, once, to wrap up. A model
-#: that answers by itself before the hard limit completes the scan.
+#: Share of the window at which older tool results are cleared from the
+#: conversation (the model can call the tool again). The scan request and the
+#: model's own messages are never cleared.
 CONTEXT_NOTICE_RATIO = 0.6
+#: Most recent tool results kept when clearing.
+KEEP_TOOL_RESULTS = 6
+CLEARED_TOOL_RESULT = "[tool result cleared to save context; call the tool again if you need it]"
 CLOSED_TOOL_MESSAGE = "Tool use is closed. Emit your final JSON output now."
 
 #: OpenAI function-calling schemas for the read-only toolset.
@@ -417,6 +421,7 @@ class OpenAICompatEngine(ScanEngine):
         }, secrets)})
         start = time.monotonic()
         total_tokens = 0
+        last_request = 0
         final_text: str | None = None
 
         window = metadata.get("context_length") if isinstance(metadata, dict) else None
@@ -428,7 +433,7 @@ class OpenAICompatEngine(ScanEngine):
             }
 
         def send(payload_messages, *, with_tools: bool) -> dict[str, Any]:
-            nonlocal total_tokens
+            nonlocal total_tokens, last_request
             payload: dict[str, Any] = {
                 "model": resolved_model,
                 "messages": payload_messages,
@@ -474,6 +479,7 @@ class OpenAICompatEngine(ScanEngine):
                 if type(used) is not int or used < 0:
                     raise EngineError("Endpoint returned invalid token usage")
                 total_tokens += used
+                last_request = used
                 observation["total_tokens"] = used
                 prompt_tokens = usage.get("prompt_tokens")
                 if type(prompt_tokens) is int and prompt_tokens >= 0:
@@ -532,8 +538,18 @@ class OpenAICompatEngine(ScanEngine):
             return ""
 
         def near_context_limit() -> bool:
+            # The latest request, not the largest: clearing shrinks the context.
             window = result.context_window
-            return window is not None and window["largest_request_tokens"] >= window["threshold"]
+            return window is not None and last_request >= window["threshold"]
+
+        def clear_old_tool_results() -> int:
+            tool_messages = [m for m in messages if m.get("role") == "tool"]
+            cleared = 0
+            for message in tool_messages[:-KEEP_TOOL_RESULTS]:
+                if message["content"] != CLEARED_TOOL_RESULT and len(message["content"]) > 200:
+                    message["content"] = CLEARED_TOOL_RESULT
+                    cleared += 1
+            return cleared
 
         required = tuple(dict.fromkeys(request.required_files))
         reminded = False
@@ -620,18 +636,18 @@ class OpenAICompatEngine(ScanEngine):
                     )
                     break
                 window = result.context_window
-                if (window is not None and "budget_notice_at" not in window
-                        and not near_context_limit()
-                        and window["largest_request_tokens"]
-                        >= int(window["tokens"] * CONTEXT_NOTICE_RATIO)):
-                    used = window["largest_request_tokens"]
-                    window["budget_notice_at"] = used
-                    messages.append({"role": "user", "content": (
-                        f"Context budget: about {100 * used // window['tokens']}% of the "
-                        "context window is used and tool use stops at "
-                        f"{int(CONTEXT_LIMIT_RATIO * 100)}%. Make only the few remaining "
-                        "checks you need, then emit your final JSON output."
-                    )})
+                if (window is not None and not near_context_limit()
+                        and last_request >= int(window["tokens"] * CONTEXT_NOTICE_RATIO)):
+                    cleared = clear_old_tool_results()
+                    if cleared:
+                        window.setdefault("budget_notice_at", last_request)
+                        window["clearings"] = window.get("clearings", 0) + 1
+                        window["cleared_tool_results"] = window.get("cleared_tool_results", 0) + cleared
+                        messages.append({"role": "user", "content": (
+                            f"Context budget: {cleared} older tool results were cleared to "
+                            "save space. Call a tool again if you need one of them, and emit "
+                            "your final JSON output once your checks are done."
+                        )})
                 if near_context_limit():
                     result.stopped_reason = "context_limit"
                     final_text = finalize(

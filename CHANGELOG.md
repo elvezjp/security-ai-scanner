@@ -36,9 +36,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the final request keeps the same tools and refuses further tool calls (at
   most 2), a request reaching 85% of the reported context window or a
   truncated generation stops the scan as `stopped: context_limit`, and a
-  stopped scan without an answer is `incomplete` with no findings (#67); at
-  60% the model is told once how much of the window is used and asked to
-  finish
+  stopped scan without an answer is `incomplete` with no findings (#67); from
+  60% of the window, older tool results are cleared (the latest 6 are kept)
+  so the scan can continue
 - `read_file` shows lines up to 2,000 characters whole (was 500) and stops
   one result at 60,000 characters with the offset to continue from; the
   prepass `long_line` blind spot now starts above 2,000 characters
